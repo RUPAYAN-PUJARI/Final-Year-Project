@@ -1,0 +1,129 @@
+{
+  "source": "synthetic",
+  "generated_at": "2026-08-28T18:03:33+00:00",
+  "rows_in": 49418,
+  "rows_out": 49406,
+  "retention_rate": 0.9998,
+  "drop_reasons": {
+    "missing required field": 0,
+    "body shorter than min_body_tokens": 0,
+    "exact duplicate (reviewer, product, body)": 12,
+    "rating outside 1-5": 0,
+    "unparseable timestamp": 0
+  },
+  "notes": [
+    "12 exact (reviewer, product, body) duplicates removed. Repeat submission is itself a manipulation signal and the count is retained here rather than discarded."
+  ],
+  "provenance": [
+    "Labels on the synthetic corpus are ground truth by construction: a row is positive if and only if this generator emitted it as ring, camouflage or shill traffic. They are not platform-filter proxies and not human judgements."
+  ],
+  "date_range": {
+    "min": "2023-01-03T17:19:54+00:00",
+    "max": "2026-06-30T00:19:15+00:00"
+  },
+  "cardinality": {
+    "products": 600,
+    "reviewers": 12973,
+    "categories": 2
+  },
+  "labels": {
+    "labelled_rows": 49406,
+    "label_rate": 1.0,
+    "positive_rate_among_labelled": 0.0532
+  },
+  "rating_distribution": {
+    "1": 4622,
+    "2": 2734,
+    "3": 3838,
+    "4": 10300,
+    "5": 27912
+  },
+  "null_rates": [
+    {
+      "column": "review_id",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "product_id",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "reviewer_id",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "rating",
+      "dtype": "float64",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "title",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "body",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "timestamp",
+      "dtype": "datetime64[ns, UTC]",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "verified_purchase",
+      "dtype": "boolean",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "helpful_votes",
+      "dtype": "int64",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "product_category",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "source",
+      "dtype": "string",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "is_synthetic",
+      "dtype": "bool",
+      "null_count": 0,
+      "null_rate": 0.0
+    },
+    {
+      "column": "label_weak",
+      "dtype": "Int64",
+      "null_count": 0,
+      "null_rate": 0.0
+    }
+  ],
+  "corpus_stats": {
+    "reviews": 49418,
+    "products": 600,
+    "reviewers": 12973,
+    "manipulated": 2641,
+    "rings": 18,
+    "manipulation_rate": 0.0534
+  }
+}

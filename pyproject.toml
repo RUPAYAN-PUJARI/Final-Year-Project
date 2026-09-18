@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trustlens"
+version = "1.0.0"
+description = "Trust-weighted sentiment analysis of e-commerce product reviews"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = [
+    "numpy>=1.24,<2.0",
+    "pandas>=2.0",
+    "pyarrow>=14.0",
+    "scipy>=1.11",
+    "scikit-learn>=1.3",
+    "networkx>=3.1",
+    "PyYAML>=6.0",
+    "pydantic>=2.5",
+    "typer>=0.9",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "SQLAlchemy>=2.0",
+    "matplotlib>=3.7",
+    "joblib>=1.3",
+    "tqdm>=4.66",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+# Everything below degrades gracefully: src/compat.py detects absence and falls
+# back to a documented pure-sklearn path. Install for the full pinned stack.
+full = [
+    "lightgbm>=4.1",
+    "shap>=0.44",
+    "faiss-cpu>=1.7",
+    "torch>=2.1",
+    "transformers>=4.38",
+    "sentence-transformers>=2.5",
+    "vaderSentiment>=3.3",
+    "textblob>=0.18",
+    "emoji>=2.10",
+]
+dev = ["pytest>=8.0", "pytest-cov>=4.1", "httpx>=0.27"]
+
+[project.scripts]
+trustlens = "src.cli:app"
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# `live` is deselected by default: the suite runs offline off snapshots.
+# Run the network tests explicitly with `pytest -m live`.
+addopts = "-q --strict-markers -m 'not live'"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+]
+markers = [
+    "slow: tests that load transformer models or run the full pipeline",
+    "live: hits the network, deselected by default",
+]
+
+[tool.coverage.run]
+source = ["src/features", "src/aggregation"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

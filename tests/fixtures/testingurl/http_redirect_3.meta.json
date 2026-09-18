@@ -1,0 +1,15 @@
+{
+  "bytes": 0,
+  "captured_at": "2026-09-18T16:06:42+00:00",
+  "final_url": "https://testingurl.dev/http/redirect/3",
+  "followed_redirects": false,
+  "group": "http",
+  "headers": {
+    "Location": "/http/redirect/2"
+  },
+  "name": "http_redirect_3",
+  "note": "",
+  "redirect_history": [],
+  "status": 302,
+  "url": "https://testingurl.dev/http/redirect/3"
+}

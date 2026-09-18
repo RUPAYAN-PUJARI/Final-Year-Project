@@ -1,0 +1,108 @@
+# TrustLens master configuration.
+# Every random operation in the codebase reads `seed` from this file.
+seed: 42
+
+paths:
+  raw: data/raw
+  interim: data/interim
+  processed: data/processed
+  external: data/external
+  models: models
+  reports: reports
+
+data:
+  categories: ["Electronics", "Home_and_Kitchen"]
+  max_reviews: 200000
+  min_body_tokens: 3
+  # Corpus used by `make pipeline` when no real dataset is present in data/raw.
+  # 'synthetic' generates a reproducible corpus with ground-truth manipulation
+  # labels (BUILD_SPEC §8.1 requires synthetic injection anyway). Swap to
+  # 'amazon' / 'yelp' / 'csv' once a real dump is downloaded.
+  default_source: synthetic
+
+synthetic:
+  # Scale guidance from §6: 50k-200k reviews across 2-3 categories.
+  target_reviews: 50000
+  # 600 products, not 60. With too few products every pair of reviewers shares
+  # one by chance, the reviewer-projected graph becomes dense, and the
+  # co-review features stop meaning anything.
+  n_products: 600
+  n_organic_reviewers: 14000
+  fraud_ring_count: 18
+  fraud_ring_size: [8, 30]
+  fraud_reviews_per_member: [3, 10]
+  singleton_shill_rate: 0.02 # lone paid reviewers, not part of any ring
+  # Share of ring members that are established accounts paid to post, rather
+  # than throwaways. Their reviewer-level aggregates read as organic, so the
+  # model must find the evidence in the review itself. Raise this to make the
+  # corpus harder; drop it to 0 for a trivially separable one.
+  aged_account_rate: 0.60
+  start_date: "2023-01-01"
+  end_date: "2026-06-30"
+
+splits:
+  train: 0.6
+  calibration: 0.2
+  test: 0.2
+  strategy: reviewer_disjoint # do not change without reading §7.3.4
+
+models:
+  sentiment_base: distilroberta-base
+  credibility_text_base: distilroberta-base
+  perplexity_model: distilgpt2
+  perplexity_fallback: gpt2 # used when the pinned model is not downloadable
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  # 'linear'      -> TF-IDF + logistic regression (CPU, seconds, default)
+  # 'transformer' -> fine-tune `sentiment_base` (needs GPU or patience)
+  sentiment_backend: linear
+  credibility_text_backend: linear
+
+features:
+  # distilgpt2 perplexity is the single slowest feature. Disable for fast runs;
+  # the extractor then imputes with the documented train-split median.
+  use_perplexity: true
+  perplexity_batch_size: 32
+  perplexity_max_tokens: 256
+  embedding_batch_size: 256
+
+credibility:
+  lgbm:
+    n_estimators: 500
+    learning_rate: 0.05
+    num_leaves: 31
+    min_child_samples: 20
+    subsample: 0.9
+    colsample_bytree: 0.9
+  calibration: isotonic
+  # Credibility weight w = 1 - P(manipulated). Floor keeps a distrusted review
+  # contributing a little rather than vanishing (BUILD_SPEC §1.4).
+  weight_floor: 0.0
+
+relational:
+  faiss_k: 50
+  near_dup_threshold: 0.90
+  coreview_min_shared: 3
+  # A co-review edge also needs the two accounts' product sets to substantially
+  # coincide. Without this the graph percolates on any corpus where a few
+  # products carry most reviews — see src/features/relational.py.
+  coreview_min_jaccard: 0.5
+  max_graph_nodes: 20000 # hard cap on graph projection; logged when hit
+  embedding_dim_fallback: 256 # SVD dim when sentence-transformers unavailable
+
+aggregation:
+  bootstrap_iterations: 1000
+  min_reviews_for_confidence: 5
+  hard_filter_threshold: 0.5
+
+contamination:
+  rates: [0.0, 0.05, 0.10, 0.20]
+  seeds: [1, 2, 3, 4, 5]
+  polarities: ["positive", "negative"]
+
+api:
+  host: 127.0.0.1
+  port: 8000
+  db_url: sqlite:///data/processed/trustlens.db
+  cors_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
+  page_size: 50
+  network_max_nodes: 400

@@ -1,0 +1,15 @@
+{
+  "bytes": 47630,
+  "captured_at": "2026-09-18T16:06:45+00:00",
+  "final_url": "https://testingurl.dev/scraping/auth/login",
+  "followed_redirects": true,
+  "group": "auth",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "auth_login_form",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/auth/login"
+}

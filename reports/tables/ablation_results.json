@@ -1,0 +1,79 @@
+[
+  {
+    "configuration": "Full model",
+    "roc_auc": 0.9814780540510458,
+    "pr_auc": 0.9443116522712037,
+    "f1": 0.9258920402561757,
+    "ece": 0.003373099907428358,
+    "delta_span": 0.07570520267229645,
+    "monotonic": true,
+    "recovery_mae": 0.004001212209536817,
+    "n_features": 37
+  },
+  {
+    "configuration": "\u2212 linguistic",
+    "roc_auc": 0.9778937754486711,
+    "pr_auc": 0.9337510354170667,
+    "f1": 0.9195189639222942,
+    "ece": 0.0038364826632985515,
+    "delta_span": 0.07813026531619643,
+    "monotonic": true,
+    "recovery_mae": 0.005399930895324055,
+    "n_features": 25
+  },
+  {
+    "configuration": "\u2212 behavioural",
+    "roc_auc": 0.9639027501498407,
+    "pr_auc": 0.8561740850000219,
+    "f1": 0.839481555333998,
+    "ece": 0.001879204237356325,
+    "delta_span": 0.0745988341516547,
+    "monotonic": true,
+    "recovery_mae": 0.004154466201228835,
+    "n_features": 26
+  },
+  {
+    "configuration": "\u2212 temporal",
+    "roc_auc": 0.9753607619708755,
+    "pr_auc": 0.922651030293373,
+    "f1": 0.8927272727272727,
+    "ece": 0.0030736186860875884,
+    "delta_span": 0.07507271813265211,
+    "monotonic": true,
+    "recovery_mae": 0.005332735890724621,
+    "n_features": 30
+  },
+  {
+    "configuration": "\u2212 relational",
+    "roc_auc": 0.9804743864767306,
+    "pr_auc": 0.9360511839901051,
+    "f1": 0.9128397375820057,
+    "ece": 0.002261609933924459,
+    "delta_span": 0.0750367755325404,
+    "monotonic": true,
+    "recovery_mae": 0.0025528931900155663,
+    "n_features": 30
+  },
+  {
+    "configuration": "Text only",
+    "roc_auc": 0.7748558984165759,
+    "pr_auc": 0.5867966515808329,
+    "f1": 0.7136363636363636,
+    "ece": 0.002639056176030375,
+    "delta_span": 0.0756303188665549,
+    "monotonic": true,
+    "recovery_mae": 0.0024400094910926144,
+    "n_features": 0
+  },
+  {
+    "configuration": "Hard filter instead of soft weighting",
+    "roc_auc": 0.9814780540510458,
+    "pr_auc": 0.9443116522712037,
+    "f1": 0.9258920402561757,
+    "ece": 0.003373099907428358,
+    "delta_span": 0.07503069023950704,
+    "monotonic": true,
+    "recovery_mae": 0.004665780755702637,
+    "n_features": 37
+  }
+]

@@ -1,0 +1,229 @@
+@import 'tailwindcss';
+
+/*
+  TrustLens design system.
+
+  The subject is forensic auditing, so the surface is modelled on measurement
+  instruments rather than storefronts: a cool neutral ground, ink-on-paper
+  contrast, hairline rules, and numerals set in a tabular monospace so values
+  line up down a column and can be compared by eye.
+
+  ONE signal colour — `--color-signal` — and it means exactly one thing:
+  credibility loss. It is never used for emphasis, for a hover state, or for a
+  chart series that happens to need a third colour. That discipline is what
+  makes it legible: when red appears anywhere in this interface, the reader
+  already knows what it is telling them.
+
+  Everything else is graphite. Naive versus trust-weighted sentiment is drawn as
+  mid-grey versus ink, not as two hues, because the contrast between them is a
+  difference in *authority*, not in category.
+*/
+
+@theme {
+  --color-ground: #f4f6f8;
+  --color-surface: #ffffff;
+  --color-raised: #fbfcfd;
+  --color-ink: #14171c;
+  --color-ink-soft: #3d444e;
+  --color-muted: #6b7482;
+  --color-faint: #9aa3af;
+  --color-rule: #dde2e8;
+  --color-rule-soft: #e9edf1;
+
+  /* Reserved: credibility loss. Nothing else. */
+  --color-signal: #c8322a;
+  --color-signal-soft: #f3d9d6;
+  --color-signal-ink: #8f221c;
+
+  --font-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', ui-monospace, monospace;
+
+  --radius-panel: 3px;
+}
+
+:root {
+  --ease-out: cubic-bezier(0.2, 0.8, 0.3, 1);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-ground: #0d0f13;
+  --color-surface: #14171c;
+  --color-raised: #191d23;
+  --color-ink: #e9ecf0;
+  --color-ink-soft: #b6bcc6;
+  --color-muted: #838c99;
+  --color-faint: #5d6674;
+  --color-rule: #262b33;
+  --color-rule-soft: #1e232a;
+  --color-signal: #ff6b5e;
+  --color-signal-soft: #3a1c19;
+  --color-signal-ink: #ff9187;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --color-ground: #0d0f13;
+    --color-surface: #14171c;
+    --color-raised: #191d23;
+    --color-ink: #e9ecf0;
+    --color-ink-soft: #b6bcc6;
+    --color-muted: #838c99;
+    --color-faint: #5d6674;
+    --color-rule: #262b33;
+    --color-rule-soft: #1e232a;
+    --color-signal: #ff6b5e;
+    --color-signal-soft: #3a1c19;
+    --color-signal-ink: #ff9187;
+  }
+}
+
+* {
+  border-color: var(--color-rule);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+/* Tabular figures everywhere a number is compared against another number. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+  letter-spacing: -0.01em;
+}
+
+.label {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+}
+
+/* Visible keyboard focus, everywhere, without a mouse-click halo. */
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+::selection {
+  background: var(--color-ink);
+  color: var(--color-ground);
+}
+
+/* Scrollbars, quietened. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-rule) transparent;
+}
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-rule);
+  border-radius: 99px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes tl-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tl-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes tl-shimmer {
+  from {
+    background-position: -240px 0;
+  }
+  to {
+    background-position: 240px 0;
+  }
+}
+
+.animate-fade-up {
+  animation: tl-fade-up 0.4s var(--ease-out) both;
+}
+
+.animate-sweep {
+  transform-origin: left;
+  animation: tl-sweep 0.7s var(--ease-out) both;
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-rule-soft) 0%,
+    var(--color-rule) 40%,
+    var(--color-rule-soft) 80%
+  );
+  background-size: 240px 100%;
+  animation: tl-shimmer 1.2s linear infinite;
+}
+
+/*
+  Motion is a nicety, never information. With reduced motion requested,
+  everything still arrives — it just arrives immediately.
+*/
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

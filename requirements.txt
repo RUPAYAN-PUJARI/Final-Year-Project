@@ -1,0 +1,34 @@
+# Core — required. The pipeline will not run without these.
+numpy>=1.24,<2.0
+pandas>=2.0
+pyarrow>=14.0
+scipy>=1.11
+scikit-learn>=1.3
+networkx>=3.1
+PyYAML>=6.0
+pydantic>=2.5
+typer>=0.9
+fastapi>=0.110
+uvicorn[standard]>=0.27
+SQLAlchemy>=2.0
+matplotlib>=3.7
+joblib>=1.3
+tqdm>=4.66
+python-multipart>=0.0.9
+
+# Pinned stack — strongly recommended. Each has a documented fallback in
+# src/compat.py, so a missing wheel degrades the model rather than crashing it.
+lightgbm>=4.1          # fallback: sklearn HistGradientBoostingClassifier
+shap>=0.44             # fallback: LightGBM native pred_contrib
+faiss-cpu>=1.7         # fallback: sklearn NearestNeighbors (cosine)
+torch>=2.1             # needed for perplexity + transformer backends
+transformers>=4.38     # needed for perplexity + transformer backends
+sentence-transformers>=2.5  # fallback: TF-IDF + TruncatedSVD embeddings
+vaderSentiment>=3.3    # baseline (mandatory in §7.4); fallback: nltk vader
+textblob>=0.18         # baseline (mandatory in §7.4)
+emoji>=2.10            # fallback: built-in shortcode table
+
+# Dev
+pytest>=8.0
+pytest-cov>=4.1
+httpx>=0.27

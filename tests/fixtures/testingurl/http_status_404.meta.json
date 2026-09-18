@@ -1,0 +1,15 @@
+{
+  "bytes": 14,
+  "captured_at": "2026-09-18T16:06:38+00:00",
+  "final_url": "https://testingurl.dev/http/status/404",
+  "followed_redirects": false,
+  "group": "http",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "name": "http_status_404",
+  "note": "status-code mapping to typed exceptions",
+  "redirect_history": [],
+  "status": 404,
+  "url": "https://testingurl.dev/http/status/404"
+}

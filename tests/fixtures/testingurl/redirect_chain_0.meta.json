@@ -1,0 +1,15 @@
+{
+  "bytes": 47302,
+  "captured_at": "2026-09-18T16:06:59+00:00",
+  "final_url": "https://testingurl.dev/scraping/links/redirect-chain/0",
+  "followed_redirects": false,
+  "group": "crawl-safety",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "redirect_chain_0",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/links/redirect-chain/0"
+}

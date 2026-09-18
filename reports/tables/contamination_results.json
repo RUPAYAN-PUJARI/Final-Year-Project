@@ -1,0 +1,130 @@
+{
+  "summary": [
+    {
+      "polarity": "negative",
+      "true_rate": 0.0,
+      "delta_mean": 0.008187845717286457,
+      "delta_std": 0.00533813281066715,
+      "naive_mean": 0.5350594484300067,
+      "trust_mean": 0.5268716027127203,
+      "exposure_mean": 0.030782161741671702,
+      "exposure_std": 0.01843069094020333,
+      "w_injected": NaN,
+      "w_genuine": 0.9692178382583284,
+      "n": 60
+    },
+    {
+      "polarity": "negative",
+      "true_rate": 0.05,
+      "delta_mean": -0.06522218861701136,
+      "delta_std": 0.009323754522573396,
+      "naive_mean": 0.46124101383767085,
+      "trust_mean": 0.5264632024546823,
+      "exposure_mean": 0.08126727692683028,
+      "exposure_std": 0.01973553569764711,
+      "w_injected": 0.0,
+      "w_genuine": 0.9659617541406081,
+      "n": 60
+    },
+    {
+      "polarity": "negative",
+      "true_rate": 0.1,
+      "delta_mean": -0.1441075595355804,
+      "delta_std": 0.012160174893789462,
+      "naive_mean": 0.38222229765876065,
+      "trust_mean": 0.5263298571943411,
+      "exposure_mean": 0.13198391260565281,
+      "exposure_std": 0.01756863438395206,
+      "w_injected": 0.0,
+      "w_genuine": 0.9658511329166789,
+      "n": 60
+    },
+    {
+      "polarity": "negative",
+      "true_rate": 0.2,
+      "delta_mean": -0.2948291925062649,
+      "delta_std": 0.020363297039790246,
+      "naive_mean": 0.23180354037498643,
+      "trust_mean": 0.5266327328812513,
+      "exposure_mean": 0.2266130436245234,
+      "exposure_std": 0.014329042505022954,
+      "w_injected": 0.0,
+      "w_genuine": 0.9679175964215166,
+      "n": 60
+    },
+    {
+      "polarity": "positive",
+      "true_rate": 0.0,
+      "delta_mean": 0.008187845717286457,
+      "delta_std": 0.00533813281066715,
+      "naive_mean": 0.5350594484300067,
+      "trust_mean": 0.5268716027127203,
+      "exposure_mean": 0.030782161741671702,
+      "exposure_std": 0.01843069094020333,
+      "w_injected": NaN,
+      "w_genuine": 0.9692178382583284,
+      "n": 60
+    },
+    {
+      "polarity": "positive",
+      "true_rate": 0.05,
+      "delta_mean": 0.030204623955351898,
+      "delta_std": 0.0075028280095059885,
+      "naive_mean": 0.5567546886206821,
+      "trust_mean": 0.5265500646653303,
+      "exposure_mean": 0.07793557294171126,
+      "exposure_std": 0.016986158040524935,
+      "w_injected": 0.0,
+      "w_genuine": 0.9694645175387219,
+      "n": 60
+    },
+    {
+      "polarity": "positive",
+      "true_rate": 0.1,
+      "delta_mean": 0.05351718045348305,
+      "delta_std": 0.012274734541591345,
+      "naive_mean": 0.5803249344421835,
+      "trust_mean": 0.5268077539887004,
+      "exposure_mean": 0.1280735721148098,
+      "exposure_std": 0.015440778650173712,
+      "w_injected": 0.0,
+      "w_genuine": 0.9701996967545354,
+      "n": 60
+    },
+    {
+      "polarity": "positive",
+      "true_rate": 0.2,
+      "delta_mean": 0.09818035500735119,
+      "delta_std": 0.022762648275679354,
+      "naive_mean": 0.6248669060960174,
+      "trust_mean": 0.5266865510886662,
+      "exposure_mean": 0.2242665955487526,
+      "exposure_std": 0.013168969662277059,
+      "w_injected": 0.0,
+      "w_genuine": 0.9708567520081325,
+      "n": 60
+    }
+  ],
+  "metrics": {
+    "negative": {
+      "monotonic": true,
+      "correlation": -0.9999498011458996,
+      "delta_at_zero": 0.008187845717286457,
+      "delta_at_max": -0.2948291925062649,
+      "delta_span": -0.30301703822355136,
+      "exposure_mae": 0.03016159872466954,
+      "exposure_mae_centred": 0.0014639960415720014
+    },
+    "positive": {
+      "monotonic": true,
+      "correlation": 0.9999646470211054,
+      "delta_at_zero": 0.008187845717286457,
+      "delta_at_max": 0.09818035500735119,
+      "delta_span": 0.08999250929006473,
+      "exposure_mae": 0.027764475586736337,
+      "exposure_mae_centred": 0.0030176861549353617
+    },
+    "passed": true,
+    "verdict": "GATE PASSED \u2014 negative: monotonic=True, r=-0.9999, \u0394 span -0.3030; positive: monotonic=True, r=+1.0000, \u0394 span +0.0900"
+  }
+}

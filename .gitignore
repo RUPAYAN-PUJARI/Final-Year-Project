@@ -1,0 +1,40 @@
+# Data — never committed. Regenerate with `make data`.
+data/raw/*
+data/interim/*
+data/processed/*
+data/external/*
+!data/**/.gitkeep
+
+# Model checkpoints
+models/*
+!models/.gitkeep
+
+# Reports are generated, but figures/tables are the thesis deliverable and are
+# small, so they ARE tracked. Only the scratch cache is ignored.
+reports/.cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env

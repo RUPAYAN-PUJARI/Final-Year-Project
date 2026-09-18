@@ -1,0 +1,42 @@
+{
+  "rows": [
+    {
+      "system": "TrustLens fine-tuned (linear)",
+      "accuracy": 0.9148478026818049,
+      "macro_f1": 0.7997416760263167,
+      "weighted_f1": 0.9195393449113136,
+      "f1_negative": 0.892960462873674,
+      "f1_neutral": 0.5433589462129528,
+      "f1_positive": 0.9629056189923231
+    },
+    {
+      "system": "twitter-roberta (off-the-shelf)",
+      "accuracy": 0.9030047959283547,
+      "macro_f1": 0.6161549524136573,
+      "weighted_f1": 0.8715116459208816,
+      "f1_negative": 0.8366877515813687,
+      "f1_neutral": 0.050119331742243436,
+      "f1_positive": 0.9616577739173595
+    },
+    {
+      "system": "VADER",
+      "accuracy": 0.8422237447391602,
+      "macro_f1": 0.5607166389224539,
+      "weighted_f1": 0.8183497856987066,
+      "f1_negative": 0.68300987402111,
+      "f1_neutral": 0.07932011331444759,
+      "f1_positive": 0.9198199294318044
+    },
+    {
+      "system": "TextBlob",
+      "accuracy": 0.6924733287657825,
+      "macro_f1": 0.5172845016017361,
+      "weighted_f1": 0.7335187664588186,
+      "f1_negative": 0.6028739386022207,
+      "f1_neutral": 0.12850550230741925,
+      "f1_positive": 0.8204740638955685
+    }
+  ],
+  "verdict": "Fine-tuned model beats every baseline by +0.1836 macro-F1.",
+  "notes": []
+}

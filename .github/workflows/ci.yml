@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Core only. The optional wheels each have a documented fallback in
+          # src/compat.py, and CI exercises those fallback paths deliberately.
+          pip install numpy'<2' pandas pyarrow scipy scikit-learn networkx PyYAML \
+                      pydantic typer fastapi 'uvicorn[standard]' SQLAlchemy matplotlib \
+                      joblib tqdm python-multipart pytest pytest-cov httpx
+
+      - name: Show capabilities
+        run: python -m src.cli doctor
+
+      - name: Run tests with coverage
+        run: |
+          python -m pytest -q \
+            --cov=src/features --cov=src/aggregation \
+            --cov-report=term-missing --cov-report=xml
+
+      - name: Enforce the coverage floor
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET, sys
+          rate = float(ET.parse('coverage.xml').getroot().get('line-rate'))
+          print(f"coverage on src/features + src/aggregation: {rate:.1%}")
+          if rate < 0.70:
+              sys.exit("BUILD_SPEC §2 requires at least 70% coverage on these packages")
+          PY
+
+  frontend:
+    name: Dashboard build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install and build
+        working-directory: frontend
+        run: |
+          npm ci || npm install
+          npm run build

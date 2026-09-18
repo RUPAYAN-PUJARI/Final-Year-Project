@@ -1,0 +1,15 @@
+{
+  "bytes": 49135,
+  "captured_at": "2026-09-18T16:06:07+00:00",
+  "final_url": "https://testingurl.dev/scraping/pagination/page/2",
+  "followed_redirects": true,
+  "group": "pagination",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "pagination_page_2",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/pagination/page/2"
+}

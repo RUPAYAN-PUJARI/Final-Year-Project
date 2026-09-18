@@ -1,0 +1,7 @@
+# Feature family toggles. The ablation study (BUILD_SPEC §8.2) works purely by
+# flipping these flags and re-running `python -m src.cli train-credibility`.
+families:
+  linguistic: true
+  behavioural: true
+  temporal: true
+  relational: true

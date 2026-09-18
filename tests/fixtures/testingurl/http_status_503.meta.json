@@ -1,0 +1,15 @@
+{
+  "bytes": 14,
+  "captured_at": "2026-09-18T16:06:40+00:00",
+  "final_url": "https://testingurl.dev/http/status/503",
+  "followed_redirects": false,
+  "group": "http",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "name": "http_status_503",
+  "note": "status-code mapping to typed exceptions",
+  "redirect_history": [],
+  "status": 503,
+  "url": "https://testingurl.dev/http/status/503"
+}

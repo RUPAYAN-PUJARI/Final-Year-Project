@@ -1,0 +1,15 @@
+{
+  "bytes": 48603,
+  "captured_at": "2026-09-18T16:06:04+00:00",
+  "final_url": "https://testingurl.dev/scraping/structured-data/product-open-graph",
+  "followed_redirects": true,
+  "group": "structured-data",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "sd_product_open_graph",
+  "note": "product-datalayer is deliberately excluded: it needs JS",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/structured-data/product-open-graph"
+}

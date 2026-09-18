@@ -1,0 +1,15 @@
+{
+  "bytes": 47266,
+  "captured_at": "2026-09-18T16:06:50+00:00",
+  "final_url": "https://testingurl.dev/scraping/links/circular",
+  "followed_redirects": true,
+  "group": "crawl-safety",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "links_circular",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/links/circular"
+}

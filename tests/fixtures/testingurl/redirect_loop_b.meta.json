@@ -1,0 +1,15 @@
+{
+  "bytes": 0,
+  "captured_at": "2026-09-18T16:06:49+00:00",
+  "final_url": "https://testingurl.dev/scraping/redirect-mechanisms/loop/b",
+  "followed_redirects": false,
+  "group": "crawl-safety",
+  "headers": {
+    "Location": "/scraping/redirect-mechanisms/loop/a"
+  },
+  "name": "redirect_loop_b",
+  "note": "two 302s pointing at each other",
+  "redirect_history": [],
+  "status": 302,
+  "url": "https://testingurl.dev/scraping/redirect-mechanisms/loop/b"
+}

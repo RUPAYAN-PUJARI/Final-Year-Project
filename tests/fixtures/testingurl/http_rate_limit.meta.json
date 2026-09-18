@@ -1,0 +1,15 @@
+{
+  "bytes": 59,
+  "captured_at": "2026-09-18T16:06:44+00:00",
+  "final_url": "https://testingurl.dev/http/rate-limit",
+  "followed_redirects": true,
+  "group": "http",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "name": "http_rate_limit",
+  "note": "429 behaviour is stateful; the snapshot is only the happy path",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/http/rate-limit"
+}

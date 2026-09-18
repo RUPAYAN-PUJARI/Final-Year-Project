@@ -1,0 +1,15 @@
+{
+  "bytes": 48534,
+  "captured_at": "2026-09-18T16:06:13+00:00",
+  "final_url": "https://testingurl.dev/scraping/pagination/offset?start=0&limit=10",
+  "followed_redirects": true,
+  "group": "pagination",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "pagination_offset_0",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/pagination/offset?start=0&limit=10"
+}

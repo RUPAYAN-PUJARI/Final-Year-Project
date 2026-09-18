@@ -1,0 +1,16 @@
+{
+  "bytes": 0,
+  "captured_at": "2026-09-18T16:06:47+00:00",
+  "final_url": "https://testingurl.dev/scraping/auth/logout",
+  "followed_redirects": false,
+  "group": "auth",
+  "headers": {
+    "Location": "/scraping/auth/login",
+    "Set-Cookie": "testingurl_session=; Max-Age=0; Path=/"
+  },
+  "name": "auth_logout",
+  "note": "clears the session cookie",
+  "redirect_history": [],
+  "status": 302,
+  "url": "https://testingurl.dev/scraping/auth/logout"
+}

@@ -1,0 +1,15 @@
+{
+  "bytes": 1764,
+  "captured_at": "2026-09-18T16:06:25+00:00",
+  "final_url": "https://testingurl.dev/scraping/infinite-scroll/api?offset=20",
+  "followed_redirects": true,
+  "group": "pagination",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "name": "infinitescroll_api_20",
+  "note": "",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/infinite-scroll/api?offset=20"
+}

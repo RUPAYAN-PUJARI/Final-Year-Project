@@ -1,0 +1,15 @@
+{
+  "bytes": 14,
+  "captured_at": "2026-09-18T16:06:37+00:00",
+  "final_url": "https://testingurl.dev/http/status/200",
+  "followed_redirects": false,
+  "group": "http",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "name": "http_status_200",
+  "note": "status-code mapping to typed exceptions",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/http/status/200"
+}

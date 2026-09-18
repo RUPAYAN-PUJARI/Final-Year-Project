@@ -1,0 +1,15 @@
+{
+  "bytes": 49241,
+  "captured_at": "2026-09-18T16:05:58+00:00",
+  "final_url": "https://testingurl.dev/scraping/markup/clean",
+  "followed_redirects": true,
+  "group": "markup",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8"
+  },
+  "name": "markup_clean",
+  "note": "same product data, progressively harder markup",
+  "redirect_history": [],
+  "status": 200,
+  "url": "https://testingurl.dev/scraping/markup/clean"
+}
