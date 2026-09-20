@@ -161,8 +161,8 @@ export function EmptyState({
 export function ErrorState({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   const detail = (error as { detail?: string }).detail
   return (
-    <div className="border border-signal/40 bg-signal/5 rounded-panel p-4">
-      <h3 className="text-sm text-signal">{error.message}</h3>
+    <div className="border border-alert/40 bg-alert/5 rounded-panel p-4">
+      <h3 className="text-sm text-alert">{error.message}</h3>
       {detail && <p className="text-xs text-ink-soft mt-1.5 leading-relaxed">{detail}</p>}
       {onRetry && (
         <button

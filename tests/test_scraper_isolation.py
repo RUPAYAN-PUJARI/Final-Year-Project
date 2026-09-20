@@ -3,9 +3,11 @@
 Two properties that are easy to claim in a docstring and easy to break in a
 refactor, so both are checked mechanically.
 
-**Isolation (BUILD_SPEC §12.4).** The core pipeline must not import
+**Isolation (BUILD_SPEC §12.4).** The analysis pipeline must not import
 `src.scraping`. Asserted by walking the AST of every core module rather than by
-trusting a comment: delete `src/scraping/` and `make pipeline` still runs.
+trusting a comment: delete `src/scraping/` and an audit still runs. That matters
+more under SPEC_v3, where live scraping is out of scope entirely and this
+package exists only to give the sandbox test harness something to test.
 
 **Offline by default (task §1).** No test outside the `live` marker may open a
 socket, and `pyproject.toml` must deselect `live` by default. A suite that
@@ -26,7 +28,11 @@ SRC = ROOT / "src"
 TESTS = ROOT / "tests"
 
 #: Packages making up the analysis pipeline. None may reach the scraper.
-CORE_PACKAGES = ("data", "features", "models", "aggregation", "experiments", "explain")
+CORE_PACKAGES = (
+    "aggregation", "api", "data", "datasets", "experiments", "explain", "features", "models", "runs",
+)
+#: Single modules that are part of it too.
+CORE_MODULES = ("instrument.py", "cli.py", "artifacts.py", "config.py")
 
 
 def imports_of(path: Path) -> set[str]:
@@ -54,8 +60,9 @@ class TestScraperIsolation:
             "(BUILD_SPEC §12.4): " + "; ".join(offenders)
         )
 
-    def test_pipeline_module_does_not_import_scraping(self) -> None:
-        assert not any(n.startswith("src.scraping") for n in imports_of(SRC / "pipeline.py"))
+    def test_the_entry_points_do_not_import_scraping(self) -> None:
+        for module in CORE_MODULES:
+            assert not any(n.startswith("src.scraping") for n in imports_of(SRC / module)), module
 
     def test_scraper_may_import_the_core(self) -> None:
         """The dependency is allowed to point this way — the scraper reuses the

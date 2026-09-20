@@ -1,4 +1,4 @@
-"""FastAPI application (BUILD_SPEC §7.7).
+"""FastAPI application (BUILD_SPEC §7.7, SPEC_v3 §4).
 
     uvicorn src.api.main:app --reload
     python -m src.cli serve
@@ -10,13 +10,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 from src import __version__
-from src.api.deps import get_settings, get_store
-from src.api.routes import health, ingest, products, reviews
+from src.api.deps import get_manager, get_settings
+from src.api.routes import compare, datasets, runs, system
 from src.logging_conf import get_logger, setup_logging
 
 log = get_logger(__name__)
@@ -24,15 +23,19 @@ log = get_logger(__name__)
 API_PREFIX = "/api/v1"
 
 DESCRIPTION = """
-Trust-weighted sentiment analysis of e-commerce product reviews.
+A corpus auditing instrument for public e-commerce review datasets.
 
-Every review carries a calibrated credibility weight `w ∈ [0, 1]` and a sentiment
-polarity `s ∈ [-1, 1]`. The headline numbers follow from those two:
+Pick a dataset and slice, start a run, and every review gets a calibrated
+credibility weight `w ∈ [0, 1]` and a sentiment polarity `s ∈ [-1, 1]`. The
+headline numbers follow from those two:
 
 * `S_naive` — the unweighted mean, what a conventional star average reports
 * `S_trust` — the credibility-weighted mean
 * `Δ` — `S_naive − S_trust`, the manipulation index
 * `E` — `mean(1 − w)`, the share of the corpus the model declines to trust
+
+Δ is only comparable between runs scored by the same instrument under the same
+feature plan; `POST /compare` says when it is not.
 
 **These are statistical estimates, not findings of fraud.** A low weight means
 the system observed patterns that often accompany inauthentic reviews. Reviewer
@@ -43,12 +46,12 @@ identifiers are pseudonymised in every response.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
-    store = get_store()
-    if store.ready:
-        log.info("API ready: %d reviews loaded", len(store.scored))
-    else:
-        log.warning("API started without a corpus: %s", store.load_error)
+    manager = get_manager()
+    # A run the user started survives a restart: anything left queued or
+    # running by the previous process goes back on the queue (SPEC_v3 §7, V4).
+    manager.resume()
     yield
+    manager.shutdown()
 
 
 app = FastAPI(
@@ -70,17 +73,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(health.router, prefix=API_PREFIX)
-app.include_router(products.router, prefix=API_PREFIX)
-app.include_router(reviews.router, prefix=API_PREFIX)
-app.include_router(ingest.router, prefix=API_PREFIX)
-
-
-@app.exception_handler(RuntimeError)
-async def runtime_error_handler(request: Request, exc: RuntimeError) -> JSONResponse:
-    """Surface "no corpus loaded" as a 503 with the command that fixes it."""
-    log.warning("runtime error on %s: %s", request.url.path, exc)
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
+app.include_router(system.router, prefix=API_PREFIX)
+app.include_router(datasets.router, prefix=API_PREFIX)
+app.include_router(runs.router, prefix=API_PREFIX)
+app.include_router(compare.router, prefix=API_PREFIX)
 
 
 @app.get("/", include_in_schema=False)

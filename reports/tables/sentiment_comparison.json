@@ -1,42 +1,44 @@
 {
   "rows": [
     {
-      "system": "TrustLens fine-tuned (linear)",
-      "accuracy": 0.9148478026818049,
-      "macro_f1": 0.7997416760263167,
-      "weighted_f1": 0.9195393449113136,
-      "f1_negative": 0.892960462873674,
-      "f1_neutral": 0.5433589462129528,
-      "f1_positive": 0.9629056189923231
+      "system": "TrustLens (linear)",
+      "accuracy": 0.864,
+      "macro_f1": 0.6690709231802455,
+      "weighted_f1": 0.865187466487733,
+      "f1_negative": 0.7185840707964601,
+      "f1_neutral": 0.35111876075731496,
+      "f1_positive": 0.9375099379869614
     },
     {
       "system": "twitter-roberta (off-the-shelf)",
-      "accuracy": 0.9030047959283547,
-      "macro_f1": 0.6161549524136573,
-      "weighted_f1": 0.8715116459208816,
-      "f1_negative": 0.8366877515813687,
-      "f1_neutral": 0.050119331742243436,
-      "f1_positive": 0.9616577739173595
+      "accuracy": 0.87425,
+      "macro_f1": 0.5808138192473677,
+      "weighted_f1": 0.8531815634218289,
+      "f1_negative": 0.7271386430678466,
+      "f1_neutral": 0.06875,
+      "f1_positive": 0.9465528146742568
     },
     {
       "system": "VADER",
-      "accuracy": 0.8422237447391602,
-      "macro_f1": 0.5607166389224539,
-      "weighted_f1": 0.8183497856987066,
-      "f1_negative": 0.68300987402111,
-      "f1_neutral": 0.07932011331444759,
-      "f1_positive": 0.9198199294318044
+      "accuracy": 0.8275,
+      "macro_f1": 0.49604937024293916,
+      "weighted_f1": 0.7933712703572933,
+      "f1_negative": 0.5331905781584583,
+      "f1_neutral": 0.048484848484848485,
+      "f1_positive": 0.9064726840855107
     },
     {
       "system": "TextBlob",
-      "accuracy": 0.6924733287657825,
-      "macro_f1": 0.5172845016017361,
-      "weighted_f1": 0.7335187664588186,
-      "f1_negative": 0.6028739386022207,
-      "f1_neutral": 0.12850550230741925,
-      "f1_positive": 0.8204740638955685
+      "accuracy": 0.78875,
+      "macro_f1": 0.4797086746840434,
+      "weighted_f1": 0.7743399969220279,
+      "f1_negative": 0.41947565543071164,
+      "f1_neutral": 0.12438625204582651,
+      "f1_positive": 0.895264116575592
     }
   ],
-  "verdict": "Fine-tuned model beats every baseline by +0.1836 macro-F1.",
-  "notes": []
+  "verdict": "The trained model beats every baseline by +0.0883 macro-F1.",
+  "notes": [
+    "Scored on a seeded 4,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows."
+  ]
 }

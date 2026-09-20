@@ -8,9 +8,9 @@ PIP    ?= $(PYTHON) -m pip
 NPM    ?= npm
 
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-full data split sentiment features credibility score \
-        pipeline contamination ablation calibration annotate serve frontend \
-        frontend-build test cov lint doctor clean clean-data reports
+.PHONY: help setup setup-full doctor datasets check instrument audit \
+        contamination ablation cross-dataset annotate reports reproduce \
+        serve frontend frontend-build test test-live cov lint clean clean-data
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -24,51 +24,48 @@ setup: ## Install core Python dependencies
 setup-full: setup ## Also download the spaCy English model
 	$(PYTHON) -m spacy download en_core_web_sm
 
-doctor: ## Report config and which optional dependencies are present
+doctor: ## Report config, optional dependencies, instrument and catalogue
 	$(PYTHON) -m src.cli doctor
 
-# --- pipeline --------------------------------------------------------------
+# --- datasets ---------------------------------------------------------------
 
-data: ## Phase 1 — build/load the corpus and write the ingestion report
-	$(PYTHON) -m src.cli ingest
+datasets: ## List the catalogue and what each corpus supports
+	$(PYTHON) -m src.cli datasets list
 
-split: ## Phase 2 — reviewer-disjoint three-way split
-	$(PYTHON) -m src.cli split
+check: ## Verify one corpus against its capability declaration: make check DATASET=amazon_fine_food
+	$(PYTHON) -m src.cli datasets check $(DATASET)
 
-sentiment: ## Phase 3 — train sentiment, score the corpus, compare baselines
-	$(PYTHON) -m src.cli train-sentiment
-	$(PYTHON) -m src.cli score-sentiment
-	$(PYTHON) -m src.cli eval-sentiment
+# --- the instrument ----------------------------------------------------------
 
-features: ## Phases 4-5 — build the feature matrix
-	$(PYTHON) -m src.cli build-features
+instrument: ## Train every model once (reference corpus, injection, both branches, calibration)
+	$(PYTHON) -m src.cli instrument build
 
-credibility: ## Phase 6 — both branches, fusion, isotonic calibration
-	$(PYTHON) -m src.cli train-credibility
+# --- audits -----------------------------------------------------------------
 
-score: ## Phase 7 — attach s and w to every review
-	$(PYTHON) -m src.cli score
+audit: ## Audit one corpus: make audit DATASET=amazon_fine_food SAMPLE=10000
+	$(PYTHON) -m src.cli audit $(DATASET) --sample $(or $(SAMPLE),10000)
 
-pipeline: ## Run every phase in order
-	$(PYTHON) -m src.cli pipeline
+# --- experiments -------------------------------------------------------------
 
-# --- experiments -----------------------------------------------------------
-
-contamination: ## Phase 8 — the central experiment
+contamination: ## §8.1 — inject at known rates and check Δ recovers them
 	$(PYTHON) -m src.cli contamination
 
-ablation: ## Phase 9 — retrain with each family removed
+ablation: ## §8.2 — retrain with each family removed in turn
 	$(PYTHON) -m src.cli ablation
 
-calibration: ## Regenerate ECE and the reliability diagram
-	$(PYTHON) -m src.cli calibration-report
+cross-dataset: ## SPEC_v3 §5 — audit every corpus and compare them
+	$(PYTHON) -m src.cli cross-dataset
 
-annotate: ## Draw the manual annotation sample (§8.3)
+annotate: ## §8.3 — draw the manual annotation sample and guideline
 	$(PYTHON) -m src.cli annotation-sample
 
-reports: contamination ablation calibration ## Regenerate every experiment output
+reports: ## Rebuild reports/RESULTS.md from whatever has been run
+	$(PYTHON) -m src.cli results
 
-# --- services --------------------------------------------------------------
+reproduce: ## Everything in reports/, in order (hours: it retrains and re-audits)
+	$(PYTHON) -m src.cli reproduce
+
+# --- services ---------------------------------------------------------------
 
 serve: ## Run the API on http://127.0.0.1:8000
 	$(PYTHON) -m src.cli serve --reload
@@ -79,19 +76,25 @@ frontend: ## Run the dashboard on http://localhost:5173
 frontend-build: ## Production build of the dashboard
 	cd frontend && $(NPM) install && $(NPM) run build
 
-# --- quality ---------------------------------------------------------------
+# --- quality ----------------------------------------------------------------
 
-test: ## Run the test suite
+test: ## Run the offline test suite
 	$(PYTHON) -m pytest -q
+
+test-live: ## Run only the tests that hit the network
+	$(PYTHON) -m pytest -q -m live
 
 cov: ## Coverage on src/features and src/aggregation (§2 requires >= 70%)
 	$(PYTHON) -m pytest --cov=src/features --cov=src/aggregation --cov-report=term-missing --cov-report=html
 
-# --- housekeeping ----------------------------------------------------------
+lint: ## Static checks
+	$(PYTHON) -m pyflakes src tests scripts
+
+# --- housekeeping -----------------------------------------------------------
 
 clean: ## Remove caches and build artefacts
 	$(PYTHON) -c "import shutil,pathlib; [shutil.rmtree(p, ignore_errors=True) for p in pathlib.Path('.').rglob('__pycache__')]"
 	$(PYTHON) -c "import shutil; shutil.rmtree('.pytest_cache', ignore_errors=True); shutil.rmtree('htmlcov', ignore_errors=True)"
 
-clean-data: ## Remove generated data and models — everything is reproducible
-	$(PYTHON) -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ['data/interim','data/processed','data/external','models']]"
+clean-data: ## Remove everything generated. Downloads and models are rebuilt from scratch.
+	$(PYTHON) -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ['data/cache','data/processed','data/runs','data/external','models']]"

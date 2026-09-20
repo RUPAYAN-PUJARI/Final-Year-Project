@@ -16,18 +16,27 @@ label-derived quantity. Reviewer-level aggregates never cross a split boundary
 in any case, because splits are reviewer-disjoint (§7.3.4).
 
 Missing values are imputed with the **training-split median**, recorded per
-feature in :attr:`FeatureExtractor.imputation_`, and reported in
-``reports/tables/feature_imputation.md``. Nothing is filled silently (§12.7).
+feature in :attr:`FeatureExtractor.imputation_`, and reported in the feature
+report. Nothing is filled silently (§12.7).
+
+That covers a value missing on *some* rows: a product too young for an arrival
+baseline, a review too short for a readability score. A field missing on the
+*corpus* is a different thing, and imputation is the wrong answer to it. Every
+feature declares the fields it reads in :attr:`FeatureExtractor.requirements`.
+:mod:`src.features.plan` uses those declarations to decide what runs, and
+:meth:`FeatureExtractor._check_inputs` refuses to compute any feature whose
+input is not actually there (SPEC_v3 §2.1).
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Self
+from typing import Self, Sequence
 
 import numpy as np
 import pandas as pd
 
+from src.config import Config
 from src.logging_conf import get_logger
 
 log = get_logger(__name__)
@@ -35,26 +44,91 @@ log = get_logger(__name__)
 INDEX = "review_id"
 
 
+#: Data token -> the contract column that supplies it.
+TOKEN_COLUMNS = {
+    "reviewer_id": "reviewer_id",
+    "product_id": "product_id",
+    "timestamp": "timestamp",
+    "time_of_day": "timestamp",
+    "verified_flag": "verified_purchase",
+    "helpful_votes": "helpful_votes",
+    "category": "product_category",
+}
+
+
 class NotFittedError(RuntimeError):
     pass
+
+
+class FeatureInputMissing(ValueError):
+    """A feature was asked for whose input field is not in the frame.
+
+    Raised instead of imputing: a whole column filled from a training median is
+    a constant, and a constant presented as a measurement is the silent zero
+    SPEC_v3 §2.1 forbids.
+    """
 
 
 class FeatureExtractor(ABC):
     """Base class for the four feature families."""
 
     family: str = "base"
+    #: Every feature this family can produce, in specification order.
     feature_names: list[str] = []
+    #: feature -> tokens it reads (see :mod:`src.features.plan`). A feature
+    #: absent here reads only the review text and rating.
+    requirements: dict[str, tuple[str, ...]] = {}
 
-    def __init__(self) -> None:
+    def __init__(self, features: Sequence[str] | None = None) -> None:
+        self.active: list[str] = list(self.feature_names if features is None else features)
+        unknown = [f for f in self.active if f not in self.feature_names]
+        if unknown:
+            raise ValueError(f"{unknown} is not a {self.family} feature; choose from {self.feature_names}")
         self.imputation_: dict[str, float] = {}
         self.imputed_counts_: dict[str, int] = {}
         self._fitted = False
+
+    def wants(self, feature: str) -> bool:
+        return feature in self.active
+
+    def wants_any(self, *features: str) -> bool:
+        return any(f in self.active for f in features)
 
     # -- to implement ------------------------------------------------------
 
     @abstractmethod
     def _compute(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Raw feature computation. May emit NaN; imputation happens after."""
+        """Compute the columns in :attr:`active`. May emit NaN; imputation follows."""
+
+    def _check_inputs(self, df: pd.DataFrame) -> None:
+        """Refuse to compute a feature whose declared input is absent."""
+        for feature in self.active:
+            for token in self.requirements.get(feature, ()):
+                column = TOKEN_COLUMNS.get(token)
+                if column is None:
+                    continue  # runtime tokens are checked by the family itself
+                if column not in df.columns or df[column].isna().any():
+                    n_null = len(df) if column not in df.columns else int(df[column].isna().sum())
+                    raise FeatureInputMissing(
+                        f"{self.family}: {feature} reads {column}, which is null on {n_null} of "
+                        f"{len(df)} rows. The feature plan should have skipped it (SPEC_v3 §2.1)."
+                    )
+                if token == "time_of_day" and len(df):
+                    ts = df[column]
+                    if bool((ts == ts.dt.normalize()).all()):
+                        raise FeatureInputMissing(
+                            f"{self.family}: {feature} reads the time of day, but every timestamp "
+                            "sits at midnight; the corpus has day resolution only."
+                        )
+
+    def _computed(self, df: pd.DataFrame) -> pd.DataFrame:
+        self._check_inputs(df)
+        raw = self._compute(df)
+        if list(raw.columns) != self.active:
+            raise AssertionError(
+                f"{self.family}: computed {list(raw.columns)}, expected exactly {self.active}"
+            )
+        return raw
 
     def _fit_extra(self, df: pd.DataFrame) -> None:
         """Optional hook for family-specific fitted state."""
@@ -63,7 +137,7 @@ class FeatureExtractor(ABC):
 
     def fit(self, df: pd.DataFrame) -> Self:
         """Learn imputation parameters from the training split only."""
-        raw = self._compute(df)
+        raw = self._computed(df)
         self._fit_extra(df)
         self.imputation_ = {
             col: float(np.nanmedian(v)) if np.isfinite(v := _finite(raw[col])).any() else 0.0
@@ -80,7 +154,7 @@ class FeatureExtractor(ABC):
                 f"{type(self).__name__}.transform called before fit. Fit on the training split first "
                 "(BUILD_SPEC §7.2)."
             )
-        raw = self._compute(df)
+        raw = self._computed(df)
         return self._impute(raw, df)
 
     def fit_transform(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -95,7 +169,7 @@ class FeatureExtractor(ABC):
         and transforming separately would compute the expensive relational pass
         twice for an identical result.
         """
-        raw = self._compute(df)
+        raw = self._computed(df)
         self._fit_extra(df[train_mask])
         self.imputation_ = {
             col: float(np.nanmedian(v)) if (v := _finite(raw[col][train_mask])).size else 0.0
@@ -129,7 +203,7 @@ class FeatureExtractor(ABC):
         assert np.isfinite(out.to_numpy(dtype="float64")).all(), (
             f"{self.family}: non-finite values survived imputation"
         )
-        return out[self.feature_names] if self.feature_names else out
+        return out[self.active]
 
     def describe_imputation(self) -> pd.DataFrame:
         return pd.DataFrame(
@@ -143,6 +217,30 @@ class FeatureExtractor(ABC):
                 for k, v in self.imputation_.items()
             ]
         )
+
+
+class EmbeddingAwareExtractor(FeatureExtractor):
+    """An extractor that reads the corpus's sentence embeddings.
+
+    Two families need them: behavioural, for a reviewer's similarity to their
+    own other reviews, and relational, for near-duplicate text across the
+    corpus. Both also need the review ids the embedding matrix is keyed by.
+    The constructor lives here so that how embeddings reach an extractor is
+    defined once and cannot be changed for one family and forgotten in the
+    other.
+    """
+
+    def __init__(
+        self,
+        cfg: Config,
+        embeddings: np.ndarray | None = None,
+        embedding_ids: pd.Index | None = None,
+        features: list[str] | None = None,
+    ) -> None:
+        super().__init__(features)
+        self.cfg = cfg
+        self.embeddings = embeddings
+        self.embedding_ids = embedding_ids
 
 
 def _finite(s: pd.Series) -> np.ndarray:

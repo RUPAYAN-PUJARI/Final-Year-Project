@@ -1,238 +1,119 @@
-"""Pydantic v2 response models.
+"""Request and response models (Pydantic v2).
 
-These exist to make the contract explicit and to give the frontend a generated
-OpenAPI schema to work against. The store returns plain dicts; FastAPI validates
-them against these on the way out, so a shape change breaks a test rather than a
-dashboard.
+They make the contract explicit and give the frontend an OpenAPI schema to work
+against. Run reports are large nested documents and are returned as JSON as
+written by :mod:`src.runs.executor`; everything a list or a form touches is
+typed here, so a shape change breaks a test rather than a screen.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from src.runs.store import Stage, Status
+
+
+class InstrumentStatus(BaseModel):
+    built: bool
+    id: str | None = None
+    trained_at: str | None = None
+    message: str | None = None
 
 
 class Health(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
-    corpus_loaded: bool
-    reviews: int = 0
-    products: int = 0
-    configuration: str | None = None
-    message: str | None = None
+    instrument: InstrumentStatus
+    runs: dict[str, int]
 
 
-class DateRange(BaseModel):
-    start: str | None = None
-    end: str | None = None
+class FamilyIndicator(BaseModel):
+    family: str
+    status: Literal["active", "partial", "unavailable", "disabled"]
+    active: list[str]
+    skipped: dict[str, str]
 
 
-class CorpusOverview(BaseModel):
-    reviews: int
-    products: int
-    reviewers: int
-    mean_weight: float | None
-    low_credibility_share: float | None
-    mean_naive: float | None
-    date_range: DateRange
-    loaded_at: str | None
-    configuration: str
-
-
-class ProductListItem(BaseModel):
-    product_id: str
-    category: str | None = None
-    review_count: int
-    reviewer_count: int
-    mean_rating: float | None
-    naive: float | None
-    trust_weighted: float | None
-    manipulation_index: float | None
-    manipulation_exposure: float | None
-    low_credibility_share: float | None
-    first_review: str | None
-    last_review: str | None
-
-
-class Page(BaseModel):
-    total: int
-    page: int
-    page_size: int
-    pages: int
-
-
-class ProductPage(Page):
-    items: list[ProductListItem]
-
-
-class SentimentBlock(BaseModel):
-    naive: float | None
-    trust_weighted: float | None
-    manipulation_index: float | None
-    manipulation_exposure: float | None
-    hard_filtered: float | None = None
-    ci_95: list[float] = Field(default_factory=lambda: [0.0, 0.0])
-    confidence: Literal["high", "medium", "low", "none"]
-    note: str | None = None
-
-
-class FlaggedCluster(BaseModel):
-    cluster_id: int
-    size: int
-    mean_weight: float | None
-    reason: str
-    sample: str | None = None
-    review_ids: list[str] = Field(default_factory=list)
-
-
-class TemporalAnomaly(BaseModel):
-    window_start: str | None
-    z_score: float | None
-    review_count: int
-    mean_rating: float | None = None
-
-
-class HistogramBin(BaseModel):
-    bin_start: float
-    bin_end: float
-    count: int
-
-
-class RatingBin(BaseModel):
-    rating: int
-    count: int
-
-
-class ProductReport(BaseModel):
-    product_id: str
-    category: str | None = None
-    review_count: int
-    reviewer_count: int
-    mean_rating: float | None
-    rating_histogram: list[RatingBin]
-    sentiment: SentimentBlock
-    weights: list[float]
-    weight_histogram: list[HistogramBin]
-    weight_stats: dict[str, float | None]
-    flagged_clusters: list[FlaggedCluster]
-    temporal_anomalies: list[TemporalAnomaly]
-    bootstrap: dict[str, Any] | None = None
-    date_range: DateRange
-    computed_at: str
-
-
-class ReviewItem(BaseModel):
-    review_id: str
-    reviewer_ref: str
-    rating: float | None
-    title: str | None
-    body: str
-    timestamp: str | None
-    verified_purchase: bool | None
-    helpful_votes: int
-    s: float | None
-    w: float | None
-    p_manipulated: float | None
-    band: Literal["credible", "uncertain", "doubtful", "low"]
-
-
-class ReviewPage(Page):
-    items: list[ReviewItem]
-
-
-class Contribution(BaseModel):
-    feature: str
-    value: float
-    shap_value: float
-
-
-class ReasonDetail(BaseModel):
-    feature: str
-    value: float
-    shap_value: float
-    text: str
-    direction: str
-
-
-class Explanation(BaseModel):
-    review_id: str
-    product_id: str | None = None
-    rating: float | None = None
-    sentiment: float | None = None
-    weight: float
-    p_manipulated: float
-    p_tabular: float
-    p_text: float
-    summary: str
-    reasons: list[str]
-    reason_detail: list[ReasonDetail]
-    contributions: list[Contribution]
-    backend: str
-    disclaimer: str
-
-
-class NetworkNode(BaseModel):
+class SliceInfo(BaseModel):
     id: str
-    kind: Literal["product", "reviewer"]
     label: str
-    focus: bool
-    reviews: int
-    degree: int
-    mean_weight: float | None
-    cluster: int
+    approx_size: int
+    cached: bool
 
 
-class NetworkEdge(BaseModel):
+class DatasetCard(BaseModel):
+    id: str
+    display_name: str
     source: str
-    target: str
-    weight: float | None
-    rating: float | None
+    licence: str
+    licence_source: str
+    citation: str
+    homepage: str
+    description: str
+    notes: list[str]
+    approx_size: int
+    capabilities: dict[str, Any]
+    families: list[FamilyIndicator]
+    tier: dict[str, str]
+    slices: list[SliceInfo]
+    availability: str
+    #: Set when the entry is withheld from the picker, e.g. an upload with no licence.
+    withheld_reason: str | None = None
 
 
-class NetworkCluster(BaseModel):
-    cluster_id: int
-    size: int
+class WithheldDataset(BaseModel):
+    id: str
+    display_name: str
+    licence: str
+    reason: str
 
 
-class Network(BaseModel):
-    product_id: str
-    nodes: list[NetworkNode]
-    edges: list[NetworkEdge]
-    truncated: bool
-    clusters: list[NetworkCluster]
+class Catalogue(BaseModel):
+    datasets: list[DatasetCard]
+    withheld: list[WithheldDataset]
+    sample_sizes: list[int]
+    instrument_built: bool
 
 
-class TimelinePoint(BaseModel):
-    date: str | None
-    review_count: int
-    mean_rating: float | None
-    mean_sentiment: float | None
-    mean_weight: float | None
-    arrival_zscore: float | None
-    in_burst: bool
+class RunRequest(BaseModel):
+    dataset_id: str
+    slice_id: str
+    #: An integer, or "all" for the whole slice.
+    sample_size: int | Literal["all"] = "all"
+    #: Restrict to these families; omit to use config/features.yaml.
+    families: list[str] | None = Field(default=None)
+
+    @field_validator("families")
+    @classmethod
+    def _known_families(cls, value: list[str] | None) -> list[str] | None:
+        from src.config import FAMILIES
+
+        if value is not None:
+            unknown = sorted(set(value) - set(FAMILIES))
+            if unknown:
+                raise ValueError(f"unknown families {unknown}; choose from {list(FAMILIES)}")
+        return value
 
 
-class BurstWindow(BaseModel):
-    start: str | None
-    z_score: float | None
-    review_count: int
+class RunStatus(BaseModel):
+    run_id: str
+    dataset_id: str
+    slice_id: str
+    sample_size: int | None
+    families: list[str] | None
+    seed: int
+    status: Status
+    stage: Stage
+    progress: float
+    message: str | None
+    error: str | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    summary: dict[str, Any] | None
 
 
-class Timeline(BaseModel):
-    product_id: str
-    points: list[TimelinePoint]
-    burst_windows: list[BurstWindow]
-    change_points: list[str | None]
-
-
-class IngestJob(BaseModel):
-    job_id: str
-    status: Literal["pending", "running", "completed", "failed"]
-    filename: str | None = None
-    rows_in: int = 0
-    rows_accepted: int = 0
-    message: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+class CompareRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=2)

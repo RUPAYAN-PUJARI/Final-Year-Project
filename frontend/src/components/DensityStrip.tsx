@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMeasure, usePrefersReducedMotion } from '../lib/hooks'
+import { useMeasure, usePrefersReducedMotion, useThemeTick } from '../lib/hooks'
 import { count as fmtCount } from '../lib/format'
 
 /**
@@ -27,32 +27,54 @@ interface Props {
   compact?: boolean
 }
 
-const RAMP: [number, string][] = [
-  [0.0, '200, 50, 42'],
-  [0.25, '200, 50, 42'],
-  [0.5, '150, 90, 88'],
-  [0.75, '107, 116, 130'],
-  [1.0, '20, 23, 28'],
-]
+type Rgb = [number, number, number]
 
-function rampColor(w: number, dark: boolean): string {
+function toRgb(value: string): Rgb {
+  const hex = value.trim().replace('#', '')
+  const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex
+  const n = parseInt(full, 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+const mix = (a: Rgb, b: Rgb, t: number): Rgb =>
+  [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as Rgb
+
+/**
+ * The ink-to-signal ramp, read from the theme rather than restated here.
+ *
+ * The strip is the one place the signal colour earns its meaning, so it takes
+ * that colour from the same `--color-*` tokens everything else uses. Hardcoding
+ * it would mean a palette change silently left this view on the old red, and
+ * would need a second copy for dark mode.
+ */
+function readRamp(): [number, Rgb][] {
+  const styles = getComputedStyle(document.documentElement)
+  const read = (name: string, fallback: string) =>
+    toRgb(styles.getPropertyValue(name).trim() || fallback)
+  const ink = read('--color-ink', '#14171c')
+  const muted = read('--color-muted', '#6b7482')
+  const signal = read('--color-signal', '#c8322a')
+  return [
+    [0.0, signal],
+    [0.25, signal],
+    [0.5, mix(signal, muted, 0.5)],
+    [0.75, muted],
+    [1.0, ink],
+  ]
+}
+
+function rampColor(w: number, ramp: [number, Rgb][]): string {
   const clamped = Math.max(0, Math.min(1, w))
-  let rgb = RAMP[RAMP.length - 1][1]
-  for (let i = 0; i < RAMP.length - 1; i++) {
-    const [lo, loColor] = RAMP[i]
-    const [hi, hiColor] = RAMP[i + 1]
+  let rgb = ramp[ramp.length - 1][1]
+  for (let i = 0; i < ramp.length - 1; i++) {
+    const [lo, loColor] = ramp[i]
+    const [hi, hiColor] = ramp[i + 1]
     if (clamped >= lo && clamped <= hi) {
       rgb = clamped - lo < hi - clamped ? loColor : hiColor
       break
     }
   }
-  if (dark) {
-    if (rgb === '20, 23, 28') return '233, 236, 240'
-    if (rgb === '107, 116, 130') return '131, 140, 153'
-    if (rgb === '200, 50, 42') return '255, 107, 94'
-    if (rgb === '150, 90, 88') return '199, 105, 96'
-  }
-  return rgb
+  return rgb.join(', ')
 }
 
 /** Deterministic jitter, so the texture does not reshuffle on every render. */
@@ -65,6 +87,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
   const [wrapRef, { width }] = useMeasure<HTMLDivElement>()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const reducedMotion = usePrefersReducedMotion()
+  const theme = useThemeTick()
   const [hover, setHover] = useState<{ x: number; w: number; nearby: number } | null>(null)
 
   const bandHeight = compact ? 42 : height
@@ -73,10 +96,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
     const canvas = canvasRef.current
     if (!canvas || width === 0) return
 
-    const dark =
-      document.documentElement.dataset.theme === 'dark' ||
-      (!document.documentElement.dataset.theme &&
-        window.matchMedia('(prefers-color-scheme: dark)').matches)
+    const ramp = readRamp()
 
     const dpr = window.devicePixelRatio || 1
     canvas.width = Math.floor(width * dpr)
@@ -97,7 +117,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
         const w = weights[i]
         const x = padding + Math.max(0, Math.min(1, w)) * usable
         const y = 4 + jitter(i) * span
-        ctx.strokeStyle = `rgba(${rampColor(w, dark)}, 0.5)`
+        ctx.strokeStyle = `rgba(${rampColor(w, ramp)}, 0.5)`
         ctx.lineWidth = 1
         ctx.beginPath()
         ctx.moveTo(Math.round(x) + 0.5, y)
@@ -122,7 +142,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
         const w = weights[i]
         const x = padding + Math.max(0, Math.min(1, w)) * usable
         const y = 4 + jitter(i) * span
-        ctx.strokeStyle = `rgba(${rampColor(w, dark)}, 0.5)`
+        ctx.strokeStyle = `rgba(${rampColor(w, ramp)}, 0.5)`
         ctx.lineWidth = 1
         ctx.beginPath()
         ctx.moveTo(Math.round(x) + 0.5, y)
@@ -136,7 +156,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
     return () => {
       cancelled = true
     }
-  }, [weights, width, bandHeight, compact, reducedMotion])
+  }, [weights, width, bandHeight, compact, reducedMotion, theme])
 
   const onMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()

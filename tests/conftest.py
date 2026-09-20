@@ -70,6 +70,28 @@ def fixture_embeddings(raw_fixture: pd.DataFrame, cfg: Config):
 
 
 @pytest.fixture
+def fixture_plan(raw_fixture: pd.DataFrame, offline_cfg: Config):
+    """Every feature the fixture corpus can support, given what it actually contains."""
+    from src.datasets.base import observed_fields
+    from src.features.assemble import runtime_tokens
+    from src.features.plan import plan_features
+
+    return plan_features(observed_fields(raw_fixture), runtime=runtime_tokens(offline_cfg))
+
+
+@pytest.fixture
+def fixture_inputs(split_corpus: pd.DataFrame, fixture_embeddings):
+    """Embeddings plus a rating-derived stand-in for sentiment scores."""
+    from src.features.assemble import Inputs
+
+    matrix, ids, _ = fixture_embeddings
+    sentiment = pd.DataFrame(
+        {"review_id": split_corpus["review_id"], "s": (split_corpus["rating"] - 3.0) / 2.0}
+    )
+    return Inputs(sentiment=sentiment, embeddings=matrix, embedding_ids=ids)
+
+
+@pytest.fixture
 def offline_cfg(tmp_cfg: Config) -> Config:
     """Config for feature tests: tmp paths, and no distilgpt2 scoring.
 
@@ -86,10 +108,17 @@ def tmp_cfg(tmp_path: Path, cfg: Config) -> Config:
     """Config with every path redirected into a tmp dir, so tests never write to data/."""
     clone = cfg.model_copy(deep=True)
     clone.paths.raw = tmp_path / "raw"
-    clone.paths.interim = tmp_path / "interim"
+    clone.paths.cache = tmp_path / "cache"
+    clone.paths.uploads = tmp_path / "uploads"
+    clone.paths.runs = tmp_path / "runs"
     clone.paths.processed = tmp_path / "processed"
     clone.paths.external = tmp_path / "external"
     clone.paths.models = tmp_path / "models"
     clone.paths.reports = tmp_path / "reports"
     clone.paths.ensure()
+    # The run store used to be configured separately from paths.runs, so a
+    # redirected config still opened — and locked — the real database. A
+    # locked store fails a run in progress; that is how it was found.
+    resolved = clone.api.resolved_db_url(clone.paths.runs)
+    assert str(tmp_path.as_posix()) in resolved, f"test config would write to {resolved}"
     return clone

@@ -1,6 +1,9 @@
-# Data — never committed. Regenerate with `make data`.
+# Data — never committed. Downloads, caches and run artefacts are all
+# regenerable: `make instrument` and `make audit` rebuild them.
 data/raw/*
-data/interim/*
+data/cache/*
+data/uploads/*
+data/runs/*
 data/processed/*
 data/external/*
 !data/**/.gitkeep
@@ -38,3 +41,6 @@ frontend/.vite/
 .DS_Store
 Thumbs.db
 .env
+
+# TypeScript incremental build state
+*.tsbuildinfo

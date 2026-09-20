@@ -1,49 +1,70 @@
-"""The canonical review contract (BUILD_SPEC §5).
+"""The canonical review contract.
 
-Every loader must emit exactly these columns with these dtypes. A loader that
-cannot supply `reviewer_id` or `timestamp` must fail loudly here rather than
-null them silently — the behavioural and temporal families are unrecoverable
-without those two fields.
+Every dataset adapter emits these columns with these dtypes. What changed from
+BUILD_SPEC §5 (superseded by SPEC_v3): reviewer id, timestamp, product id,
+verified flag, helpful votes and category are no longer universally required. Whether a
+corpus carries each one is declared in its
+:class:`~src.datasets.base.DatasetCapabilities`, and the declaration is binding
+in both directions:
 
-Validation is done with `pandera` when it is installed and with an equivalent
-built-in validator otherwise; both raise :class:`SchemaError` carrying the same
-structured report, which the ingestion report (§7.1) renders directly.
+* a field the corpus **has** may never be null on a validated row;
+* a field the corpus **lacks** must be null on every row. It is never filled
+  with a placeholder, because a placeholder is exactly the silent zero that
+  would corrupt the feature families downstream (SPEC_v3 §2.1).
+
+Without a declaration, a capability-governed column must still be all-or-
+nothing. A reviewer id present on some rows and null on others is always a bug:
+the reviewer-disjoint split cannot place a null reviewer safely.
+
+Validation uses `pandera` when installed and an equivalent built-in validator
+otherwise. Both raise :class:`SchemaError` listing every violation found.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
-from src.compat import has
+from src.compat import HAS_PANDERA
 
-VALID_SOURCES = ("amazon", "yelp", "synthetic", "user_upload", "flipkart")
+if TYPE_CHECKING:
+    from src.datasets.base import DatasetCapabilities
 
-#: column -> (pandas dtype, nullable)
-COLUMNS: dict[str, tuple[str, bool]] = {
-    "review_id": ("string", False),
-    "product_id": ("string", False),
-    "reviewer_id": ("string", False),
-    "rating": ("float64", False),
-    "title": ("string", True),
-    "body": ("string", False),
-    "timestamp": ("datetime64[ns, UTC]", False),
-    "verified_purchase": ("boolean", True),
-    "helpful_votes": ("int64", False),
-    "product_category": ("string", True),
-    "source": ("string", False),
-    "is_synthetic": ("bool", False),
-    "label_weak": ("Int64", True),
+#: column -> pandas dtype
+COLUMNS: dict[str, str] = {
+    "review_id": "string",
+    "product_id": "string",
+    "reviewer_id": "string",
+    "rating": "float64",
+    "title": "string",
+    "body": "string",
+    "timestamp": "datetime64[ns, UTC]",
+    "verified_purchase": "boolean",
+    "helpful_votes": "Int64",
+    "product_category": "string",
+    "source": "string",
+    "is_synthetic": "bool",
+    "label_weak": "Int64",
 }
 
-REQUIRED_COLUMNS = tuple(COLUMNS)
+#: Never null, on any corpus.
+ALWAYS_REQUIRED = ("review_id", "rating", "body", "source")
 
-#: Fields a loader may never fabricate. Nulling these is a hard error.
-NON_NEGOTIABLE = ("review_id", "product_id", "reviewer_id", "body", "timestamp", "rating")
+#: column -> capability flag that governs whether the corpus has it.
+GOVERNED = {
+    "reviewer_id": "has_reviewer_id",
+    "product_id": "has_product_id",
+    "timestamp": "has_timestamp",
+    "verified_purchase": "has_verified_flag",
+    "helpful_votes": "has_helpful_votes",
+    "product_category": "has_category",
+    "label_weak": "has_weak_labels",
+}
+
+#: `source` for rows this project generated (the §8.1 injection), never a corpus id.
+INJECTION_SOURCE = "injection"
 
 
 class SchemaError(ValueError):
@@ -54,65 +75,24 @@ class SchemaError(ValueError):
         super().__init__(message + ("\n  - " + "\n  - ".join(self.failures) if self.failures else ""))
 
 
-@dataclass
-class Review:
-    """Single review. Mirrors :data:`COLUMNS`; used by tests and the upload API."""
+def coerce(df: pd.DataFrame, capabilities: "DatasetCapabilities | None" = None) -> pd.DataFrame:
+    """Cast into contract dtypes.
 
-    review_id: str
-    product_id: str
-    reviewer_id: str
-    rating: float
-    body: str
-    timestamp: datetime
-    title: str | None = None
-    verified_purchase: bool | None = None
-    helpful_votes: int = 0
-    product_category: str | None = None
-    source: str = "user_upload"
-    is_synthetic: bool = False
-    label_weak: int | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
-
-    def as_row(self) -> dict[str, Any]:
-        return {k: getattr(self, k) for k in COLUMNS}
-
-
-def empty_frame() -> pd.DataFrame:
-    """An empty DataFrame with the exact contract dtypes."""
-    return coerce(pd.DataFrame({c: pd.Series(dtype="object") for c in COLUMNS}))
-
-
-def coerce(df: pd.DataFrame) -> pd.DataFrame:
-    """Cast a loader's raw output into contract dtypes.
-
-    Missing optional columns are created with their default. Missing required
-    columns are left absent so that :func:`validate` reports them rather than
-    this function inventing values.
+    Absent columns are created **null**, never with a default value: an
+    absent helpful-vote count is "unknown", not zero. The one exception is
+    ``is_synthetic``, which is a fact about this project rather than about the
+    corpus: a row loaded from a dataset was not generated here.
     """
     out = df.copy()
-
-    defaults: dict[str, Any] = {
-        "title": pd.NA,
-        "verified_purchase": pd.NA,
-        "helpful_votes": 0,
-        "product_category": pd.NA,
-        "source": "user_upload",
-        "is_synthetic": False,
-        "label_weak": pd.NA,
-    }
-    for col, default in defaults.items():
+    for col in COLUMNS:
         if col not in out.columns:
-            out[col] = default
+            out[col] = False if col == "is_synthetic" else pd.NA
 
-    for col, (dtype, _) in COLUMNS.items():
-        if col not in out.columns:
-            continue
+    for col, dtype in COLUMNS.items():
         if dtype.startswith("datetime64"):
             out[col] = _to_utc_ns(out[col])
         elif dtype == "Int64":
             out[col] = pd.to_numeric(out[col], errors="coerce").astype("Int64")
-        elif dtype == "int64":
-            out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0).astype("int64")
         elif dtype == "float64":
             out[col] = pd.to_numeric(out[col], errors="coerce").astype("float64")
         elif dtype == "boolean":
@@ -123,18 +103,22 @@ def coerce(df: pd.DataFrame) -> pd.DataFrame:
             s = out[col].astype("string")
             out[col] = s.replace({"": pd.NA, "nan": pd.NA, "None": pd.NA})
 
-    ordered = [c for c in COLUMNS if c in out.columns]
     rest = [c for c in out.columns if c not in COLUMNS]
-    return out[ordered + rest]
+    return out[list(COLUMNS) + rest]
+
+
+def empty_frame() -> pd.DataFrame:
+    """An empty DataFrame with the exact contract dtypes."""
+    return coerce(pd.DataFrame({c: pd.Series(dtype="object") for c in COLUMNS}))
 
 
 def _to_utc_ns(s: pd.Series) -> pd.Series:
     """Timezone-aware UTC at nanosecond resolution.
 
-    pandas 2.x preserves the source resolution (`datetime64[s, UTC]` from an
-    epoch-seconds column, for instance), which then fails the contract's dtype
-    check. Timestamps outside the ns range become NaT and are dropped as
-    unparseable by :mod:`src.data.normalise` rather than silently clipped.
+    pandas 2.x keeps the source resolution (`datetime64[s, UTC]` from an
+    epoch-seconds column, say), which then fails the dtype check. Timestamps
+    outside the ns range become NaT and are dropped as unparseable by
+    :mod:`src.data.normalise` rather than silently clipped.
     """
     ts = pd.to_datetime(s, errors="coerce", utc=True)
     if isinstance(ts.dtype, pd.DatetimeTZDtype) and ts.dtype.unit != "ns":
@@ -150,7 +134,7 @@ def _to_utc_ns(s: pd.Series) -> pd.Series:
 
 
 def _to_bool(v: Any) -> Any:
-    if v is None or (isinstance(v, float) and np.isnan(v)) or v is pd.NA:
+    if v is None or v is pd.NA or (isinstance(v, float) and np.isnan(v)):
         return pd.NA
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
@@ -159,82 +143,94 @@ def _to_bool(v: Any) -> Any:
     s = str(v).strip().lower()
     if s in {"true", "t", "yes", "y", "1", "verified", "verified purchase"}:
         return True
-    if s in {"false", "f", "no", "n", "0", "unverified", ""}:
+    if s in {"false", "f", "no", "n", "0", "unverified"}:
         return False
     return pd.NA
 
 
-def _builtin_validate(df: pd.DataFrame) -> list[str]:
+def _builtin_validate(df: pd.DataFrame, capabilities: "DatasetCapabilities | None") -> list[str]:
     failures: list[str] = []
 
-    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    missing = [c for c in COLUMNS if c not in df.columns]
     if missing:
-        failures.append(f"missing columns: {missing}")
-        return failures
+        return [f"missing columns: {missing}; run schema.coerce first"]
 
-    for col in NON_NEGOTIABLE:
+    for col in ALWAYS_REQUIRED:
         n_null = int(df[col].isna().sum())
         if n_null:
+            failures.append(f"{col}: {n_null} null values; this field is required on every corpus")
+
+    organic = ~df["is_synthetic"].astype(bool)
+    for col, flag in GOVERNED.items():
+        nulls = int(df.loc[organic, col].isna().sum())
+        present = int(organic.sum()) - nulls
+        if capabilities is None:
+            if nulls and present:
+                failures.append(
+                    f"{col}: present on {present} rows and null on {nulls}. A governed field "
+                    "is all-or-nothing; a partial column means a loader dropped or invented values."
+                )
+            continue
+        declared = bool(getattr(capabilities, flag))
+        if declared and nulls:
             failures.append(
-                f"{col}: {n_null} null values. This field may never be nulled or "
-                "synthetically filled (BUILD_SPEC §5)."
+                f"{col}: {nulls} null values, but the corpus declares {flag}=True. Rows missing "
+                "it must be dropped by normalisation, never filled."
+            )
+        if not declared and present:
+            failures.append(
+                f"{col}: {present} non-null values, but the corpus declares {flag}=False. "
+                "Either the declaration is wrong or a value was fabricated."
             )
 
     if df["review_id"].duplicated().any():
         n = int(df["review_id"].duplicated().sum())
         failures.append(f"review_id: {n} duplicate values; it is the primary key")
 
-    if "rating" in df.columns and len(df):
-        bad = df["rating"].dropna()
-        out_of_range = int(((bad < 1.0) | (bad > 5.0)).sum())
+    if len(df):
+        ratings = df["rating"].dropna()
+        out_of_range = int(((ratings < 1.0) | (ratings > 5.0)).sum())
         if out_of_range:
             failures.append(f"rating: {out_of_range} values outside [1.0, 5.0]")
 
-    if "body" in df.columns:
         blank = int((df["body"].fillna("").str.strip() == "").sum())
         if blank:
             failures.append(f"body: {blank} empty-after-strip values")
 
-    if "helpful_votes" in df.columns and len(df):
-        neg = int((df["helpful_votes"] < 0).sum())
-        if neg:
-            failures.append(f"helpful_votes: {neg} negative values")
+        votes = df["helpful_votes"].dropna()
+        if len(votes) and int((votes < 0).sum()):
+            failures.append(f"helpful_votes: {int((votes < 0).sum())} negative values")
 
-    if "source" in df.columns and len(df):
-        unknown = sorted(set(df["source"].dropna().unique()) - set(VALID_SOURCES))
-        if unknown:
-            failures.append(f"source: unknown values {unknown}; allowed {list(VALID_SOURCES)}")
-
-    if "label_weak" in df.columns and len(df):
-        lw = df["label_weak"].dropna()
-        bad_lab = sorted(set(lw.unique()) - {0, 1})
+        labels = df["label_weak"].dropna()
+        bad_lab = sorted(set(labels.unique()) - {0, 1})
         if bad_lab:
             failures.append(f"label_weak: values {bad_lab} outside {{0, 1, None}}")
 
-    if "timestamp" in df.columns and len(df):
-        ts = df["timestamp"]
-        if not isinstance(ts.dtype, pd.DatetimeTZDtype):
-            failures.append(f"timestamp: dtype {ts.dtype} is not timezone-aware UTC")
+        injected = df["is_synthetic"].astype(bool)
+        mislabelled = int((df.loc[injected, "source"] != INJECTION_SOURCE).sum())
+        if mislabelled:
+            failures.append(
+                f"source: {mislabelled} synthetic rows are not marked {INJECTION_SOURCE!r}; "
+                "generated reviews must never pass as a corpus's own"
+            )
+
+    if not isinstance(df["timestamp"].dtype, pd.DatetimeTZDtype):
+        failures.append(f"timestamp: dtype {df['timestamp'].dtype} is not timezone-aware UTC")
 
     return failures
 
 
-def _pandera_schema():  # pragma: no cover - exercised only when pandera present
+def _pandera_schema():  # pragma: no cover - exercised only when pandera is present
     import pandera.pandas as pa
 
     return pa.DataFrameSchema(
         {
             "review_id": pa.Column("string", nullable=False, unique=True),
-            "product_id": pa.Column("string", nullable=False),
-            "reviewer_id": pa.Column("string", nullable=False),
             "rating": pa.Column("float64", pa.Check.in_range(1.0, 5.0), nullable=False),
-            "title": pa.Column("string", nullable=True),
             "body": pa.Column("string", pa.Check.str_length(min_value=1), nullable=False),
-            "timestamp": pa.Column("datetime64[ns, UTC]", nullable=False),
-            "verified_purchase": pa.Column("boolean", nullable=True),
-            "helpful_votes": pa.Column("int64", pa.Check.ge(0), nullable=False),
-            "product_category": pa.Column("string", nullable=True),
-            "source": pa.Column("string", pa.Check.isin(VALID_SOURCES), nullable=False),
+            "timestamp": pa.Column("datetime64[ns, UTC]", nullable=True),
+            "helpful_votes": pa.Column("Int64", pa.Check.ge(0), nullable=True),
+            "source": pa.Column("string", nullable=False),
             "is_synthetic": pa.Column(bool, nullable=False),
             "label_weak": pa.Column("Int64", pa.Check.isin([0, 1]), nullable=True),
         },
@@ -244,15 +240,20 @@ def _pandera_schema():  # pragma: no cover - exercised only when pandera present
     )
 
 
-def validate(df: pd.DataFrame, *, name: str = "reviews") -> pd.DataFrame:
-    """Validate against the review contract. Returns `df` unchanged on success.
+def validate(
+    df: pd.DataFrame,
+    *,
+    capabilities: "DatasetCapabilities | None" = None,
+    name: str = "reviews",
+) -> pd.DataFrame:
+    """Validate against the contract. Returns `df` unchanged on success.
 
-    Raises :class:`SchemaError` listing every violation found, not just the
-    first — a loader that is wrong is usually wrong in several ways at once.
+    Raises :class:`SchemaError` listing every violation, not just the first:
+    an adapter that is wrong is usually wrong in several ways at once.
     """
-    failures = _builtin_validate(df)
-    if not failures and has("pandera") and len(df):
-        try:  # pragma: no cover - depends on optional dep
+    failures = _builtin_validate(df, capabilities)
+    if not failures and HAS_PANDERA and len(df):
+        try:  # pragma: no cover - depends on the optional dependency
             _pandera_schema().validate(df, lazy=True)
         except Exception as exc:  # pandera.errors.SchemaErrors
             failures.append(f"pandera: {exc}".replace("\n", " ")[:2000])
@@ -263,7 +264,7 @@ def validate(df: pd.DataFrame, *, name: str = "reviews") -> pd.DataFrame:
 
 
 def null_report(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-column null rate and dtype — feeds the ingestion report (§7.1)."""
+    """Per-column null rate and dtype, for the load report."""
     rows = []
     for col in COLUMNS:
         if col not in df.columns:

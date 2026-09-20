@@ -1,0 +1,228 @@
+"""User-uploaded CSVs (SPEC_v3 §2).
+
+An upload becomes a catalogue entry like any other, written to
+``<uploads>/catalogue.yaml``. There is no curated declaration to trust, so its
+capabilities are **read from the data** at upload time:
+
+* each contract field is matched to a column by name (case-insensitive, with
+  the synonyms below), or by an explicit mapping;
+* a governed field is declared present only if its column parses on at least
+  :data:`PRESENT_SHARE` of rows. The remaining rows are then dropped at
+  normalisation, with the count reported. Below that share the column is
+  ignored and the field declared absent. A half-empty reviewer-id column is not
+  a reviewer id.
+
+The uploader states the licence. Leaving it blank, or writing "unknown",
+withholds the upload from the picker exactly as it would a public corpus
+(SPEC_v3 §3.2).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+import pandas as pd
+import yaml
+
+from src.config import Config
+from src.data import schema
+from src.datasets.base import CatalogueEntry, DatasetAdapter, DatasetCapabilities, DatasetError, DatasetUnavailable
+from src.logging_conf import get_logger
+
+log = get_logger(__name__)
+
+PRESENT_SHARE = 0.99
+CHUNK_ROWS = 100_000
+
+SYNONYMS: dict[str, tuple[str, ...]] = {
+    "review_id": ("review_id", "id", "reviewid", "uid"),
+    "product_id": ("product_id", "asin", "parent_asin", "productid", "product", "item_id", "sku", "product_name"),
+    "reviewer_id": ("reviewer_id", "user_id", "reviewerid", "userid", "customer_id", "author_id"),
+    "rating": ("rating", "overall", "stars", "score", "star_rating", "rate"),
+    "title": ("title", "summary", "headline", "review_title"),
+    "body": ("body", "text", "review", "review_text", "reviewtext", "content", "review_body", "comment"),
+    "timestamp": ("timestamp", "date", "review_date", "time", "unixreviewtime", "created_at"),
+    "verified_purchase": ("verified_purchase", "verified", "is_verified"),
+    "helpful_votes": ("helpful_votes", "helpful_vote", "helpful", "votes", "useful"),
+    "product_category": ("product_category", "category", "main_category", "department"),
+}
+GOVERNED = {
+    "reviewer_id": "has_reviewer_id",
+    "product_id": "has_product_id",
+    "timestamp": "has_timestamp",
+    "verified_purchase": "has_verified_flag",
+    "helpful_votes": "has_helpful_votes",
+    "product_category": "has_category",
+}
+
+
+class UploadError(DatasetError):
+    pass
+
+
+def resolve_columns(columns: list[str], mapping: dict[str, str] | None = None) -> dict[str, str]:
+    """contract field -> CSV column."""
+    mapping = dict(mapping or {})
+    lower = {str(c).strip().lower(): c for c in columns}
+    resolved: dict[str, str] = {}
+    for target, options in SYNONYMS.items():
+        if target in mapping:
+            if mapping[target] not in columns:
+                raise UploadError(f"mapped column {mapping[target]!r} for {target} is not in the file")
+            resolved[target] = mapping[target]
+            continue
+        for option in options:
+            if option in lower and lower[option] not in resolved.values():
+                resolved[target] = lower[option]
+                break
+    for required in ("body", "rating"):
+        if required not in resolved:
+            raise UploadError(
+                f"no column found for {required!r}. Columns present: {columns}. "
+                f"Name the column explicitly in the mapping."
+            )
+    return resolved
+
+
+def _parse(field: str, values: pd.Series) -> pd.Series:
+    if field == "timestamp":
+        numeric = pd.to_numeric(values, errors="coerce")
+        if numeric.notna().mean() > 0.9:
+            unit = "ms" if float(numeric.dropna().median()) > 1e11 else "s"
+            return pd.to_datetime(numeric, unit=unit, errors="coerce", utc=True)
+        return pd.to_datetime(values, errors="coerce", utc=True, format="mixed")
+    if field in ("helpful_votes",):
+        return pd.to_numeric(values, errors="coerce")
+    if field == "verified_purchase":
+        return values.map(schema._to_bool)
+    return values.where(values.astype("string").str.strip().str.len() > 0)
+
+
+def infer_capabilities(frame: pd.DataFrame, columns: dict[str, str]) -> tuple[DatasetCapabilities, list[str]]:
+    """Declare only what the file actually carries. Returns the reasons too."""
+    flags: dict[str, object] = {}
+    notes: list[str] = []
+    for field, flag in GOVERNED.items():
+        if field not in columns:
+            flags[flag] = False
+            continue
+        share = float(_parse(field, frame[columns[field]]).notna().mean())
+        flags[flag] = share >= PRESENT_SHARE
+        if not flags[flag]:
+            notes.append(
+                f"Column {columns[field]!r} parses as {field} on only {share:.0%} of rows, below the "
+                f"{PRESENT_SHARE:.0%} needed to treat it as present. It is ignored."
+            )
+    resolution = None
+    if flags["has_timestamp"]:
+        ts = _parse("timestamp", frame[columns["timestamp"]]).dropna()
+        resolution = "day" if bool((ts == ts.dt.normalize()).mean() > 0.999) else "second"
+    caps = DatasetCapabilities(
+        has_reviewer_id=bool(flags["has_reviewer_id"]),
+        has_timestamp=bool(flags["has_timestamp"]),
+        has_verified_flag=bool(flags["has_verified_flag"]),
+        has_weak_labels=False,
+        has_product_id=bool(flags["has_product_id"]),
+        has_helpful_votes=bool(flags["has_helpful_votes"]),
+        has_category=bool(flags["has_category"]),
+        timestamp_resolution=resolution,
+        rating_scale="1-5",
+        approx_size=len(frame),
+    )
+    return caps, notes
+
+
+class UserUpload(DatasetAdapter):
+    @property
+    def file(self) -> Path:
+        return Path(self.entry.options["file"])
+
+    def ensure_available(self) -> None:
+        if not self.file.exists():
+            raise DatasetUnavailable(
+                f"The uploaded file for {self.display_name} is missing.",
+                f"Expected it at {self.file}. Upload it again from the dataset picker.",
+            )
+
+    def iter_raw(self, slice_id: str) -> Iterator[pd.DataFrame]:
+        sep = "\t" if self.file.suffix.lower() in {".tsv", ".tab"} else ","
+        yield from pd.read_csv(self.file, sep=sep, dtype=str, chunksize=CHUNK_ROWS, encoding_errors="replace")
+
+    def to_contract(self, raw: pd.DataFrame) -> pd.DataFrame:
+        columns: dict[str, str] = self.entry.options["columns"]
+        caps = self.capabilities()
+        out = pd.DataFrame(index=raw.index)
+        for field in ("rating", "title", "body"):
+            if field in columns:
+                out[field] = raw[columns[field]]
+        for field, flag in GOVERNED.items():
+            if getattr(caps, flag):
+                out[field] = _parse(field, raw[columns[field]])
+        out["rating"] = pd.to_numeric(out["rating"], errors="coerce")
+        if caps.has_timestamp and caps.timestamp_resolution == "day":
+            out["timestamp"] = out["timestamp"].dt.normalize()
+        if "review_id" in columns:
+            out["review_id"] = "up_" + raw[columns["review_id"]].astype("string")
+        else:
+            out["review_id"] = "up_" + raw.index.astype("string")
+        return out
+
+
+def register(
+    cfg: Config,
+    source: Path,
+    *,
+    display_name: str,
+    licence: str,
+    licence_source: str,
+    citation: str,
+    mapping: dict[str, str] | None = None,
+) -> CatalogueEntry:
+    """Store an uploaded CSV and add it to the runtime catalogue."""
+    from src.datasets.registry import UPLOADS_CATALOGUE, parse_entry, read_catalogue
+
+    head = pd.read_csv(source, dtype=str, encoding_errors="replace", nrows=200_000)
+    if head.empty:
+        raise UploadError("the file has no rows")
+    rows = sum(len(c) for c in pd.read_csv(source, usecols=[0], dtype=str, chunksize=CHUNK_ROWS))
+    columns = resolve_columns(list(head.columns), mapping)
+    caps, notes = infer_capabilities(head, columns)
+
+    digest = hashlib.sha1(source.read_bytes()).hexdigest()[:10]
+    slug = re.sub(r"[^a-z0-9]+", "_", display_name.lower()).strip("_")[:40] or "upload"
+    dataset_id = f"upload_{slug}_{digest}"
+    target = cfg.paths.uploads / dataset_id / "data.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+    raw = {
+        "id": dataset_id,
+        "display_name": display_name,
+        "adapter": "user_upload:UserUpload",
+        "source": "upload",
+        "licence": licence,
+        "licence_source": licence_source,
+        "citation": citation,
+        "homepage": "",
+        "description": f"Uploaded {datetime.now(timezone.utc):%Y-%m-%d}, {rows:,} rows.",
+        "notes": notes,
+        "options": {"file": str(target), "columns": columns},
+        "capabilities": {**caps.as_dict(), "approx_size": rows},
+        "slices": [{"id": "all", "label": "Whole file", "approx_size": rows}],
+    }
+    entry = parse_entry(raw)
+
+    catalogue = cfg.paths.uploads / UPLOADS_CATALOGUE
+    existing = [e for e in read_catalogue(catalogue) if e.id != dataset_id]
+    payload = yaml.safe_load(catalogue.read_text(encoding="utf-8")) if catalogue.exists() else {}
+    kept = [d for d in (payload or {}).get("datasets", []) if d["id"] in {e.id for e in existing}]
+    catalogue.parent.mkdir(parents=True, exist_ok=True)
+    catalogue.write_text(yaml.safe_dump({"datasets": kept + [raw]}, sort_keys=False), encoding="utf-8")
+    log.info("upload registered as %s (%s)", dataset_id, ", ".join(sorted(caps.fields())) or "text only")
+    return entry
+

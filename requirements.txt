@@ -13,8 +13,10 @@ uvicorn[standard]>=0.27
 SQLAlchemy>=2.0
 matplotlib>=3.7
 joblib>=1.3
-tqdm>=4.66
 python-multipart>=0.0.9
+requests>=2.31          # dataset downloads; the scraper test harness
+beautifulsoup4>=4.12    # HTML parsing in src/scraping
+lxml>=5.0               # the parser beautifulsoup4 is asked for by name
 
 # Pinned stack — strongly recommended. Each has a documented fallback in
 # src/compat.py, so a missing wheel degrades the model rather than crashing it.
@@ -27,6 +29,14 @@ sentence-transformers>=2.5  # fallback: TF-IDF + TruncatedSVD embeddings
 vaderSentiment>=3.3    # baseline (mandatory in §7.4); fallback: nltk vader
 textblob>=0.18         # baseline (mandatory in §7.4)
 emoji>=2.10            # fallback: built-in shortcode table
+pandera>=0.19          # BUILD_SPEC §5 schema enforcement; fallback: built-in validator
+spacy>=3.7             # POS tags for the stylometric features; fallback: heuristic tagger
+                       # `make setup-full` then downloads en_core_web_sm
+# `datasets` 4+ requires huggingface-hub 1.x, which transformers 4.44 refuses.
+# Keeping both pinned here is what lets HuggingFace streaming and the
+# transformer models coexist in one environment.
+datasets>=3.0,<4.0     # streaming HuggingFace corpora (SPEC_v3 §3.1)
+huggingface_hub>=0.24,<1.0
 
 # Dev
 pytest>=8.0

@@ -1,30 +1,30 @@
 """TrustLens command line.
 
-Every stage of the build order (BUILD_SPEC §10) has a command here, and
-``pipeline`` runs them in order. Heavy imports live inside the command bodies so
-that ``--help`` stays instant and a missing optional wheel only affects the
-stage that needs it.
+    python -m src.cli datasets list            the catalogue, and what each corpus supports
+    python -m src.cli datasets check ID        load a slice and verify its capability declaration
+    python -m src.cli instrument build         train every model (once)
+    python -m src.cli audit ID --sample 10000  run an analysis, same as the Analyse button
+    python -m src.cli compare RUN RUN          Δ side by side, with comparability enforced
+    python -m src.cli reproduce                rebuild the instrument and every experiment
+    python -m src.cli serve                    the API behind the dashboard
+
+Heavy imports live inside the commands so ``--help`` stays instant and a
+missing optional wheel only affects the command that needs it.
 """
 
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import Optional
 
 import typer
 
-from src.config import get_config, get_feature_families
+from src.config import get_config
 from src.logging_conf import get_logger, setup_logging
 
 
 def _use_utf8_console() -> None:
-    """Windows consoles default to cp1252, which cannot encode Δ or box rules.
-
-    Without this the analyze command dies on its own output. Reconfiguring is
-    preferable to stripping the characters: the symbols are the notation the
-    whole project is written in.
-    """
+    """Windows consoles default to cp1252, which cannot encode Δ or box rules."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
@@ -39,10 +39,16 @@ _use_utf8_console()
 
 app = typer.Typer(
     name="trustlens",
-    help="Trust-weighted sentiment analysis of e-commerce product reviews.",
+    help="Audit public e-commerce review corpora for manipulation.",
     no_args_is_help=True,
     add_completion=False,
 )
+datasets_app = typer.Typer(help="The dataset catalogue.", no_args_is_help=True)
+instrument_app = typer.Typer(help="The models every audit is scored by.", no_args_is_help=True)
+runs_app = typer.Typer(help="Stored analysis runs.", no_args_is_help=True)
+app.add_typer(datasets_app, name="datasets")
+app.add_typer(instrument_app, name="instrument")
+app.add_typer(runs_app, name="runs")
 
 log = get_logger("trustlens.cli")
 
@@ -52,278 +58,291 @@ def main(verbose: bool = typer.Option(False, "--verbose", "-v", help="Debug-leve
     setup_logging("DEBUG" if verbose else "INFO")
 
 
+def _num(value: float | None, signed: bool = True) -> str:
+    if value is None:
+        return "     —"
+    return f"{value:+.4f}" if signed else f"{value:.4f}"
+
+
 # ---------------------------------------------------------------------------
-# Phase 0 — environment
+# Environment
 # ---------------------------------------------------------------------------
 
 
 @app.command()
 def doctor() -> None:
-    """Report configuration and which optional dependencies are available."""
+    """Report config, optional dependencies, the instrument and the catalogue."""
     from src import compat
+    from src.config import get_feature_families
+    from src.datasets.registry import registry_for
+    from src.instrument import Instrument, InstrumentMissing
 
     cfg = get_config()
-    fams = get_feature_families()
-
     typer.echo("TrustLens environment\n")
     typer.echo(f"  seed             {cfg.seed}")
-    typer.echo(f"  corpus source    {cfg.data.default_source}")
-    typer.echo(f"  categories       {', '.join(cfg.data.categories)}")
-    typer.echo(f"  splits           {cfg.splits.train}/{cfg.splits.calibration}/{cfg.splits.test} "
-               f"({cfg.splits.strategy})")
-    typer.echo(f"  feature families {fams.slug()}")
+    typer.echo(f"  feature families {', '.join(get_feature_families().enabled())}")
     typer.echo(f"  sentiment        {cfg.models.sentiment_backend}")
-    typer.echo(f"  data root        {cfg.paths.raw.parent}")
+    typer.echo(f"  perplexity       {'on' if cfg.features.use_perplexity else 'off'}")
+    try:
+        inst = Instrument.load(cfg)
+        typer.echo(f"  instrument       {inst.id} (reference {inst.meta['reference']['dataset_id']})")
+    except InstrumentMissing:
+        typer.echo("  instrument       not built: run `python -m src.cli instrument build`")
+    registry = registry_for(cfg)
+    typer.echo(f"  catalogue        {len(registry.picker())} in the picker, {len(registry.withheld())} withheld")
     typer.echo("\nOptional dependencies\n")
     typer.echo(compat.summary())
     typer.echo("")
 
 
 # ---------------------------------------------------------------------------
-# Phase 1-2 — ingestion and splitting
+# Datasets
 # ---------------------------------------------------------------------------
 
 
-@app.command()
-def ingest(
-    source: Optional[str] = typer.Option(None, help="synthetic | amazon | yelp | csv"),
-    path: Optional[Path] = typer.Option(None, help="Input file or directory for file-backed loaders."),
-    limit: Optional[int] = typer.Option(None, help="Cap the number of rows loaded."),
+@datasets_app.command("list")
+def datasets_list() -> None:
+    """Every catalogue entry, its licence, and the evidence it can support."""
+    from src.datasets.registry import registry_for
+    from src.features.assemble import runtime_tokens
+    from src.features.plan import plan_features
+
+    cfg = get_config()
+    registry = registry_for(cfg)
+    for entry in registry.entries():
+        plan = plan_features(entry.capabilities.fields(), runtime=runtime_tokens(cfg))
+        families = "  ".join(f"{name[:3]}:{fam.status}" for name, fam in plan.families.items())
+        state = f"WITHHELD: {entry.blocked_reason}" if entry.blocked_reason else f"tier {plan.tier.level}"
+        typer.echo(f"{entry.id:<28} {entry.licence:<22} {state}")
+        typer.echo(f"{'':<28} {families}")
+
+
+@datasets_app.command("check")
+def datasets_check(
+    dataset_id: str,
+    slice_id: str = typer.Option("all", "--slice"),
+    rows: Optional[int] = typer.Option(None, help="Read at most this many rows (default: the whole slice)."),
 ) -> None:
-    """Load, normalise, validate and persist the corpus; write the ingestion report."""
-    from src.data.ingest import ingest as run_ingest
+    """Load a slice, validate it, and compare declared with observed capabilities."""
+    from src.datasets import cache
+    from src.datasets.registry import registry_for
 
     cfg = get_config()
-    df, report = run_ingest(cfg, source=source, path=path, limit=limit)
-    typer.echo(
-        f"ingested {report['rows_out']:,} reviews "
-        f"({report['cardinality']['products']:,} products, "
-        f"{report['cardinality']['reviewers']:,} reviewers)"
-    )
-    typer.echo(f"report -> {cfg.paths.tables / 'ingestion_report.md'}")
-
-
-@app.command("split")
-def split_cmd() -> None:
-    """Attach the reviewer-disjoint three-way split and verify no leakage."""
-    from src import artifacts
-    from src.data.ingest import read_interim
-    from src.data.splits import check_leakage, render_split_report, split_frame
-
-    cfg = get_config()
-    df = read_interim(cfg)
-    df = split_frame(df, cfg)
-    out = artifacts.corpus(cfg)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(out, index=False)
-
-    artifacts.table(cfg, "split_report.md").write_text(render_split_report(df), encoding="utf-8")
-    check = check_leakage(df)
-    counts = df["split"].value_counts()
-    typer.echo(f"train={counts.get('train', 0):,} calibration={counts.get('calibration', 0):,} "
-               f"test={counts.get('test', 0):,}")
-    typer.secho(check.describe(), fg=typer.colors.GREEN if check.ok else typer.colors.RED)
-    if not check.ok:
+    adapter = registry_for(cfg).adapter(dataset_id, allow_blocked=True)
+    result = cache.verify(cfg, adapter, slice_id, rows=rows)
+    typer.echo(f"\n{dataset_id}/{slice_id}: {result['rows_read']:,} read, {result['rows_kept']:,} kept, "
+               f"{result['products']:,} products, {result['reviewers']:,} reviewers")
+    for reason, n in result["drop_reasons"].items():
+        typer.echo(f"  dropped {n:>9,}  {reason}")
+    if result["passed"]:
+        typer.secho("  capabilities: declaration matches the data", fg=typer.colors.GREEN)
+    else:
+        for problem in result["capability_mismatches"]:
+            typer.secho(f"  MISMATCH {problem}", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
 
 # ---------------------------------------------------------------------------
-# Phase 3 — sentiment
+# Instrument
 # ---------------------------------------------------------------------------
 
 
-@app.command("train-sentiment")
-def train_sentiment(
-    backend: Optional[str] = typer.Option(None, help="linear | transformer (default: config)"),
+@instrument_app.command("build")
+def instrument_build() -> None:
+    """Train the sentiment model, both credibility branches, the fusion and the calibrator."""
+    from src.instrument import build
+
+    cfg = get_config()
+    inst = build(cfg)
+    typer.secho(f"\ninstrument {inst.id} built", fg=typer.colors.GREEN)
+    typer.echo(f"card -> {cfg.paths.tables / 'instrument_card.md'}")
+
+
+@instrument_app.command("show")
+def instrument_show() -> None:
+    """Print the instrument card."""
+    cfg = get_config()
+    path = cfg.paths.tables / "instrument_card.md"
+    if not path.exists():
+        raise typer.BadParameter("no instrument card yet: run `instrument build`")
+    typer.echo(path.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+
+
+def _print_verdict(report: dict) -> None:
+    v, plan, load = report["verdict"], report["plan"], report["load"]
+    ci = v["delta_ci"] or [None, None]
+    size = "full slice" if load["sample_size_requested"] is None else f"sample of {load['sample_size_requested']:,}"
+    typer.echo(f"\n{report['dataset']['display_name']} / {report['dataset']['slice_label']}   "
+               f"n = {v['n']:,} ({size}, seed {report['run']['seed']})")
+    typer.echo("─" * 64)
+    typer.echo(f"  S_naive                {_num(v['naive'])}")
+    typer.echo(f"  S_trust                {_num(v['trust_weighted'])}")
+    typer.echo(f"  Δ  manipulation index  {_num(v['manipulation_index'])}   95% CI [{_num(ci[0])}, {_num(ci[1])}]")
+    typer.echo(f"  E  exposure            {_num(v['manipulation_exposure'], signed=False)}")
+    typer.echo(f"  tier                   {plan['tier']['level']}: {plan['tier']['reason']}")
+    for name, fam in plan["families"].items():
+        typer.echo(f"  {name:<12} {fam['status']:<12} {len(fam['active'])} active")
+    if plan["skipped"]:
+        typer.echo("\n  Skipped, not zero-filled:")
+        for feature, why in plan["skipped"].items():
+            typer.echo(f"    {feature:<28} {why}")
+    typer.echo(f"\n  licence {report['dataset']['licence']}   instrument {report['instrument']['id']}\n")
+
+
+@app.command()
+def audit(
+    dataset_id: str,
+    slice_id: str = typer.Option("all", "--slice"),
+    sample: str = typer.Option("10000", help="Reviews to sample, or 'all'."),
+    families: Optional[str] = typer.Option(None, help="Comma-separated families to restrict to."),
 ) -> None:
-    """Fit the sentiment classifier on the training split."""
-    from src.models.sentiment import train
+    """Run an analysis now, in this process. It is stored exactly like a dashboard run."""
+    from src.datasets.sampling import parse_size
+    from src.runs.executor import execute
+    from src.runs.store import RunStore
 
     cfg = get_config()
-    metrics = train(cfg, backend=backend)
-    typer.echo(f"sentiment macro-F1 (test): {metrics['macro_f1']:.4f}  accuracy: {metrics['accuracy']:.4f}")
-
-
-@app.command("eval-sentiment")
-def eval_sentiment() -> None:
-    """Compare the fine-tuned model against VADER and TextBlob on the test split."""
-    from src.models.baselines import run_comparison
-
-    cfg = get_config()
-    table = run_comparison(cfg)
-    typer.echo(table.to_string(index=False))
-    typer.echo(f"\ntable -> {cfg.paths.tables / 'sentiment_comparison.md'}")
-
-
-@app.command("score-sentiment")
-def score_sentiment() -> None:
-    """Apply the sentiment model to the whole corpus and cache s in [-1, 1]."""
-    from src.models.sentiment import score_corpus
-
-    cfg = get_config()
-    n = score_corpus(cfg)
-    typer.echo(f"scored {n:,} reviews")
-
-
-# ---------------------------------------------------------------------------
-# Phase 4-5 — features
-# ---------------------------------------------------------------------------
-
-
-@app.command("build-features")
-def build_features(
-    no_perplexity: bool = typer.Option(False, "--no-perplexity", help="Skip distilgpt2 scoring."),
-) -> None:
-    """Build the feature matrix for every split, honouring config/features.yaml."""
-    from src.features.assemble import build_all
-
-    cfg = get_config()
-    if no_perplexity:
-        cfg.features.use_perplexity = False
-    summary = build_all(cfg, get_feature_families())
-    for split, info in summary.items():
-        typer.echo(f"  {split:<12} {info['rows']:>8,} rows x {info['features']:>3} features  "
-                   f"({info['seconds']:.1f}s)")
-    typer.echo(f"\nbudget -> {cfg.paths.tables / 'feature_time_budget.md'}")
-
-
-# ---------------------------------------------------------------------------
-# Phase 6 — credibility
-# ---------------------------------------------------------------------------
-
-
-@app.command("train-credibility")
-def train_credibility() -> None:
-    """Train both credibility branches, fuse them and calibrate on the calibration split."""
-    from src.models.fusion import train_credibility as run
-
-    cfg = get_config()
-    metrics = run(cfg, get_feature_families())
-    typer.echo(
-        f"ROC-AUC {metrics['roc_auc']:.4f}   PR-AUC {metrics['pr_auc']:.4f}   "
-        f"F1 {metrics['f1']:.4f}   ECE {metrics['ece']:.4f}"
+    store = RunStore.for_config(cfg)
+    record = store.create(
+        dataset_id=dataset_id, slice_id=slice_id, sample_size=parse_size(sample), seed=cfg.seed,
+        families=families.split(",") if families else None,
     )
-    typer.echo(f"reliability diagram -> {cfg.paths.figures / 'calibration.png'}")
+    typer.echo(f"run {record.run_id}")
+    try:
+        report = execute(cfg, store, record.run_id)
+    except Exception as exc:
+        store.fail(record.run_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _print_verdict(report)
 
 
-@app.command("score")
-def score() -> None:
-    """Produce the per-review sentiment and credibility weights the API serves."""
-    from src.pipeline import score_corpus_end_to_end
+@runs_app.command("list")
+def runs_list() -> None:
+    """Stored runs, newest first."""
+    from src.runs.store import RunStore
+
+    for r in RunStore.for_config(get_config()).list():
+        s = r.summary or {}
+        delta = _num(s.get("delta")) if s else "     —"
+        typer.echo(f"{r.run_id:<30} {r.status:<8} {r.dataset_id:<28} n={s.get('n', '—')!s:<8} Δ {delta}")
+
+
+@runs_app.command("show")
+def runs_show(run_id: str) -> None:
+    """The verdict of one stored run."""
+    import json
+
+    from src import artifacts
 
     cfg = get_config()
-    path = score_corpus_end_to_end(cfg, get_feature_families())
-    typer.echo(f"scored corpus -> {path}")
-
-
-# ---------------------------------------------------------------------------
-# Phase 7 — aggregation
-# ---------------------------------------------------------------------------
+    path = artifacts.run_dir(cfg, run_id) / "report.json"
+    if not path.exists():
+        raise typer.BadParameter(f"run {run_id} has no report")
+    _print_verdict(json.loads(path.read_text(encoding="utf-8")))
 
 
 @app.command()
 def analyze(
-    product_id: str = typer.Option(..., "--product-id", help="Product to analyse."),
-    bootstrap: Optional[int] = typer.Option(None, help="Bootstrap resamples (default: config)."),
+    run_id: Optional[str] = typer.Option(None, "--run", help="Run to read (default: the latest finished)."),
+    product_id: Optional[str] = typer.Option(None, "--product-id", help="One product within the run."),
 ) -> None:
-    """Print S_naive, S_trust, Delta and E with a bootstrap confidence interval."""
-    from src.pipeline import analyse_product
+    """S_naive, S_trust, Δ and E with a bootstrap interval, for a run or one product in it."""
+    import pandas as pd
+
+    from src import artifacts
+    from src.aggregation.bootstrap import bootstrap_delta
+    from src.aggregation.scores import aggregate
+    from src.runs.store import RunStore
 
     cfg = get_config()
-    result = analyse_product(cfg, product_id, bootstrap=bootstrap)
-
-    def num(value: float | None, signed: bool = True) -> str:
-        """A distrusted-to-zero product has no S_trust; print a dash, not a crash."""
-        if value is None:
-            return "     —"
-        return f"{value:+.4f}" if signed else f"{value:.4f}"
-
-    typer.echo(f"\nProduct {result['product_id']}   n = {result['review_count']:,} reviews")
+    if run_id is None:
+        done = RunStore.for_config(cfg).list(status="done")
+        if not done:
+            raise typer.BadParameter("no finished runs; start one with `audit`")
+        run_id = done[0].run_id
+    scored = pd.read_parquet(artifacts.run_dir(cfg, run_id) / "scored.parquet")
+    if product_id is not None:
+        scored = scored[scored["product_id"] == product_id]
+        if scored.empty:
+            raise typer.BadParameter(f"product {product_id} is not in run {run_id}")
+    s, w = scored["s"].to_numpy(), scored["w"].to_numpy()
+    result = aggregate(s, w, min_reviews=cfg.aggregation.min_reviews_for_confidence)
+    boot = bootstrap_delta(s, w, iterations=cfg.aggregation.bootstrap_iterations, seed=cfg.seed)
+    ci = boot.delta_ci if boot else (None, None)
+    typer.echo(f"\n{run_id}{' / ' + product_id if product_id else ''}   n = {len(scored):,} reviews")
     typer.echo("─" * 58)
-    s = result["sentiment"]
-    ci = s.get("ci_95") or [None, None]
-    typer.echo(f"  S_naive                {num(s['naive'])}")
-    typer.echo(f"  S_trust                {num(s['trust_weighted'])}")
-    typer.echo(f"  Δ  manipulation index  {num(s['manipulation_index'])}   "
-               f"95% CI [{num(ci[0])}, {num(ci[1])}]")
-    typer.echo(f"  E  exposure            {num(s['manipulation_exposure'], signed=False)}")
-    typer.echo(f"  confidence             {s['confidence']}")
-    if s.get("note"):
-        typer.secho(f"  note: {s['note']}", fg=typer.colors.YELLOW)
+    typer.echo(f"  S_naive                {_num(result.naive)}")
+    typer.echo(f"  S_trust                {_num(result.trust_weighted)}")
+    typer.echo(f"  Δ  manipulation index  {_num(result.manipulation_index)}   95% CI [{_num(ci[0])}, {_num(ci[1])}]")
+    typer.echo(f"  E  exposure            {_num(result.manipulation_exposure, signed=False)}")
+    typer.echo(f"  sample confidence      {result.confidence}")
+    if result.note:
+        typer.secho(f"  note: {result.note}", fg=typer.colors.YELLOW)
     typer.echo("")
 
 
-# ---------------------------------------------------------------------------
-# Phase 8-9 — experiments
-# ---------------------------------------------------------------------------
-
-
 @app.command()
-def contamination(
-    products: int = typer.Option(12, help="Number of host products to contaminate."),
+def explain(
+    run_id: str = typer.Option(..., "--run"),
+    review_id: str = typer.Option(..., "--review-id"),
 ) -> None:
-    """Run the controlled contamination experiment (§8.1)."""
-    from src.experiments.contamination import run
+    """The SHAP breakdown and plain-English reasons for one review in a run."""
+    import json
+
+    import pandas as pd
+
+    from src import artifacts
+    from src.explain.shap_service import ShapService
+    from src.features.plan import FeaturePlan
+    from src.instrument import Instrument
 
     cfg = get_config()
-    result = run(cfg, n_products=products)
-    typer.echo(result["summary"].to_string(index=False))
-    typer.secho(
-        f"\n{result['verdict']}",
-        fg=typer.colors.GREEN if result["metrics"]["passed"] else typer.colors.RED,
-    )
-    typer.echo(f"\ntable  -> {cfg.paths.tables / 'contamination_results.md'}")
-    typer.echo(f"figure -> {cfg.paths.figures / 'contamination_curve.png'}")
-
-
-@app.command()
-def ablation() -> None:
-    """Run the ablation study (§8.2): retrain with each family removed in turn."""
-    from src.experiments.ablation import run
-
-    cfg = get_config()
-    table = run(cfg)
-    typer.echo(table.to_string(index=False))
-    typer.echo(f"\ntable -> {cfg.paths.tables / 'ablation_results.md'}")
-
-
-@app.command("calibration-report")
-def calibration_report() -> None:
-    """Recompute ECE and redraw the reliability diagram (§7.3.5)."""
-    from src.experiments.calibration_report import run
-
-    cfg = get_config()
-    metrics = run(cfg, get_feature_families())
-    typer.echo(f"ECE (10 bins): {metrics['ece']:.4f}   Brier: {metrics['brier']:.4f}")
-
-
-# ---------------------------------------------------------------------------
-# Phase 10 — explanation
-# ---------------------------------------------------------------------------
-
-
-@app.command()
-def explain(review_id: str = typer.Option(..., "--review-id")) -> None:
-    """Show the SHAP breakdown and plain-English reasons for one review."""
-    from src.explain.shap_service import explain_review
-
-    cfg = get_config()
-    result = explain_review(cfg, review_id)
+    directory = artifacts.run_dir(cfg, run_id)
+    report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
+    scored = pd.read_parquet(directory / "scored.parquet")
+    rows = scored[scored["review_id"] == review_id].reset_index(drop=True)
+    if rows.empty:
+        raise typer.BadParameter(f"review {review_id} is not in run {run_id}")
+    features = pd.read_parquet(directory / "features.parquet").loc[[review_id]]
+    bundle = Instrument.load(cfg).bundle(FeaturePlan.from_dict(report["plan"]))
+    result = ShapService(bundle).explain(features, rows)[0]
     typer.echo(f"\nReview {review_id}   credibility w = {result['weight']:.3f}")
     typer.echo("─" * 58)
     for reason in result["reasons"]:
         typer.echo(f"  • {reason}")
     typer.echo("\n  Top contributions")
-    for c in result["contributions"][:6]:
-        bar = "▇" * min(int(abs(c["shap_value"]) * 40) + 1, 24)
+    rows = result["contributions"][:6]
+    # Scale to the largest contribution shown. A fixed multiplier assumed SHAP
+    # values below about 0.6, but they are log-odds and run past 4, so every bar
+    # saturated at the cap and the chart said nothing.
+    widest = max((abs(c["shap_value"]) for c in rows), default=0.0) or 1.0
+    for c in rows:
+        bar = "▇" * max(1, round(abs(c["shap_value"]) / widest * 24))
         sign = "+" if c["shap_value"] > 0 else "−"
         typer.echo(f"    {c['feature']:<30} {sign}{abs(c['shap_value']):.4f}  {bar}")
     typer.echo("")
 
 
-# ---------------------------------------------------------------------------
-# Phase 11 — API
-# ---------------------------------------------------------------------------
+@app.command()
+def compare(run_ids: list[str]) -> None:
+    """Δ for two or more runs side by side, refusing to rank incomparable ones."""
+    from src.runs.compare import compare as compare_runs
+    from src.runs.store import RunStore
+
+    store = RunStore.for_config(get_config())
+    result = compare_runs([store.get(r) for r in run_ids])
+    for row in result["runs"]:
+        mark = "" if row["comparable"] else "   ≠ not comparable"
+        typer.echo(f"{row['dataset']:<36} n={row['n']:>7,}  Δ {_num(row['delta'])}  E {_num(row['exposure'], False)}"
+                   f"  tier {row['tier']['level']}{mark}")
+    typer.secho(f"\n{result['headline']}", fg=typer.colors.GREEN if result["comparable"] else typer.colors.YELLOW)
+    for warning in result["warnings"] + result["notices"]:
+        typer.echo(f"  - {warning}")
 
 
 @app.command()
@@ -332,62 +351,84 @@ def serve(
     port: Optional[int] = typer.Option(None),
     reload: bool = typer.Option(False, "--reload"),
 ) -> None:
-    """Run the FastAPI server."""
+    """Run the API the dashboard talks to."""
     import uvicorn
 
     cfg = get_config()
-    uvicorn.run(
-        "src.api.main:app",
-        host=host or cfg.api.host,
-        port=port or cfg.api.port,
-        reload=reload,
-        log_level="info",
-    )
+    uvicorn.run("src.api.main:app", host=host or cfg.api.host, port=port or cfg.api.port, reload=reload, log_level="info")
 
 
 # ---------------------------------------------------------------------------
-# Whole pipeline
+# Experiments (BUILD_SPEC §8, SPEC_v3 §5)
 # ---------------------------------------------------------------------------
 
 
 @app.command()
-def pipeline(
-    source: Optional[str] = typer.Option(None, help="Corpus source (default: config)."),
-    limit: Optional[int] = typer.Option(None, help="Cap corpus size — useful for a smoke run."),
-    no_perplexity: bool = typer.Option(False, "--no-perplexity"),
-    skip_experiments: bool = typer.Option(False, "--skip-experiments"),
-) -> None:
-    """Run every phase in order: ingest → split → sentiment → features → credibility → score."""
-    from src.pipeline import run_pipeline
+def contamination() -> None:
+    """Inject machine-generated reviews at known rates and check Δ recovers them (§8.1)."""
+    from src.experiments.contamination import run
 
     cfg = get_config()
-    if no_perplexity:
-        cfg.features.use_perplexity = False
-    run_pipeline(cfg, source=source, limit=limit, skip_experiments=skip_experiments)
-    typer.secho("\npipeline complete", fg=typer.colors.GREEN)
+    result = run(cfg)
+    typer.echo(result["summary"].to_string(index=False))
+    typer.secho(f"\n{result['verdict']}", fg=typer.colors.GREEN if result["metrics"]["passed"] else typer.colors.RED)
 
 
 @app.command()
-def results() -> None:
-    """Regenerate reports/RESULTS.md and the README results block from the artefacts."""
-    from src.experiments.report_summary import run
+def ablation() -> None:
+    """Retrain with each feature family removed in turn (§8.2)."""
+    from src.experiments.ablation import run
 
-    cfg = get_config()
-    path = run(cfg)
-    typer.echo(f"results -> {path}")
-    typer.echo("README results block updated")
+    typer.echo(run(get_config()).to_string(index=False))
+
+
+@app.command("cross-dataset")
+def cross_dataset(sample: str = typer.Option("10000", help="Reviews per corpus, or 'all'.")) -> None:
+    """Audit every corpus in the picker and compare them (SPEC_v3 §5, the headline)."""
+    from src.datasets.sampling import parse_size
+    from src.experiments.cross_dataset import run
+
+    result = run(get_config(), sample_size=parse_size(sample))
+    typer.echo(result["table"].to_string(index=False))
 
 
 @app.command("annotation-sample")
 def annotation_sample(
+    run_id: Optional[str] = typer.Option(None, "--run", help="Run to sample from (default: the latest finished)."),
     n: int = typer.Option(400, help="Sample size (§8.3 asks for 300-500)."),
 ) -> None:
-    """Draw the stratified manual-annotation sample and write the guideline."""
+    """Draw the stratified manual-annotation sheet and write its guideline (§8.3)."""
     from src.experiments.annotation import build_sample
 
+    typer.echo(f"annotation sheet -> {build_sample(get_config(), run_id=run_id, n=n)}")
+
+
+@app.command()
+def results() -> None:
+    """Regenerate reports/RESULTS.md from the experiment outputs."""
+    from src.experiments.report_summary import run
+
+    typer.echo(f"results -> {run(get_config())}")
+
+
+@app.command()
+def reproduce(skip_build: bool = typer.Option(False, "--skip-build", help="Reuse the current instrument.")) -> None:
+    """Every result in reports/, in order: instrument, contamination, ablation, cross-dataset audit."""
+    from src.datasets.sampling import parse_size
+    from src.experiments import ablation as ablation_study
+    from src.experiments import annotation, contamination as contamination_study, cross_dataset, report_summary
+    from src.instrument import build
+
     cfg = get_config()
-    path = build_sample(cfg, n=n)
-    typer.echo(f"annotation sheet -> {path}")
+    if not skip_build:
+        build(cfg)
+    outcome = contamination_study.run(cfg)
+    if not outcome["metrics"]["passed"]:
+        typer.secho(f"GATE WARNING: {outcome['verdict']}", fg=typer.colors.YELLOW)
+    ablation_study.run(cfg)
+    audit_result = cross_dataset.run(cfg, sample_size=parse_size("10000"))
+    annotation.build_sample(cfg, run_id=audit_result["reference_run"])
+    typer.secho(f"\nresults -> {report_summary.run(cfg)}", fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":

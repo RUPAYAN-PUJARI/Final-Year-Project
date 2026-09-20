@@ -55,16 +55,6 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
   return { data, loading, error, reload }
 }
 
-/** Debounce a rapidly changing value — used for the product search box. */
-export function useDebounced<T>(value: T, delay = 250): T {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(timer)
-  }, [value, delay])
-  return debounced
-}
-
 export type Theme = 'light' | 'dark'
 
 /** Theme preference, persisted, defaulting to the operating system's. */
@@ -111,6 +101,35 @@ export function useMeasure<T extends HTMLElement>(): [React.RefObject<T>, { widt
 }
 
 /** True when the visitor has asked for reduced motion. */
+/**
+ * The active theme, for views that paint to a canvas.
+ *
+ * CSS handles the theme for everything drawn as DOM, but a canvas has to be
+ * repainted by hand. Anything reading `--color-*` inside an effect needs this
+ * in its dependencies, or it keeps the previous theme's colours until some
+ * unrelated change happens to trigger a redraw.
+ */
+export function useThemeTick(): string {
+  const [theme, setTheme] = useState(
+    () => document.documentElement.dataset.theme ?? 'system',
+  )
+  useEffect(() => {
+    const read = () => setTheme(document.documentElement.dataset.theme ?? 'system')
+    const observer = new MutationObserver(read)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    // With no explicit choice the operating system decides, and can change.
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const onQuery = () => setTheme(document.documentElement.dataset.theme ?? `system-${query.matches}`)
+    query.addEventListener('change', onQuery)
+    read()
+    return () => {
+      observer.disconnect()
+      query.removeEventListener('change', onQuery)
+    }
+  }, [])
+  return theme
+}
+
 export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,

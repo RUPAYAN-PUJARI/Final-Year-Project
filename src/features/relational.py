@@ -32,8 +32,7 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from src.compat import HAS_FAISS
-from src.config import Config
-from src.features.base import FeatureExtractor
+from src.features.base import EmbeddingAwareExtractor, FeatureInputMissing
 from src.logging_conf import get_logger, timed
 
 log = get_logger(__name__)
@@ -133,39 +132,46 @@ def build_bipartite(df: pd.DataFrame) -> tuple[sp.csr_matrix, pd.Index, pd.Index
     return incidence, reviewers, products
 
 
-class RelationalExtractor(FeatureExtractor):
+GRAPH = ("reviewer_id", "product_id")
+GRAPH_FEATURES = (
+    "rel_coreview_group_size",
+    "rel_reviewer_jaccard_max",
+    "rel_reviewer_degree",
+    "rel_product_degree",
+    "rel_clustering_coef",
+)
+
+
+class RelationalExtractor(EmbeddingAwareExtractor):
     family = "relational"
     feature_names = FEATURES
-
-    def __init__(
-        self, cfg: Config, embeddings: np.ndarray | None = None, embedding_ids: pd.Index | None = None
-    ) -> None:
-        super().__init__()
-        self.cfg = cfg
-        self.embeddings = embeddings
-        self.embedding_ids = embedding_ids
-        #: Populated by _compute; the API's network view reads it.
-        self.last_graph_: dict | None = None
+    # Text similarity reads only the review text, via embeddings, so it
+    # survives a corpus with no reviewer ids. The graph does not.
+    requirements = {feature: GRAPH for feature in GRAPH_FEATURES}
 
     def _compute(self, df: pd.DataFrame) -> pd.DataFrame:
+        df = df.reset_index(drop=True)
         out = pd.DataFrame(index=range(len(df)))
 
-        max_cos, cluster_size = self._similarity(df)
-        out["rel_max_cosine"] = max_cos
-        out["rel_dup_cluster_size"] = cluster_size
+        if self.wants_any("rel_max_cosine", "rel_dup_cluster_size"):
+            max_cos, cluster_size = self._similarity(df)
+            if self.wants("rel_max_cosine"):
+                out["rel_max_cosine"] = max_cos
+            if self.wants("rel_dup_cluster_size"):
+                out["rel_dup_cluster_size"] = cluster_size
 
-        graph_features = self._graph(df)
-        for col, values in graph_features.items():
-            out[col] = values
-        return out
+        if self.wants_any(*GRAPH_FEATURES):
+            for col, values in self._graph(df).items():
+                if self.wants(col):
+                    out[col] = values
+        return out[self.active]
 
     # -- text similarity ---------------------------------------------------
 
     def _similarity(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         n = len(df)
         if self.embeddings is None or self.embedding_ids is None:
-            log.warning("relational: no embeddings supplied; similarity features will be imputed")
-            return np.full(n, np.nan), np.full(n, np.nan)
+            raise FeatureInputMissing("relational: text-similarity features need review embeddings")
 
         positions = self.embedding_ids.get_indexer(pd.Index(df["review_id"].to_numpy()))
         valid = positions >= 0

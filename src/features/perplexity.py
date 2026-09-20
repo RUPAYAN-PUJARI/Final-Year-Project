@@ -11,21 +11,28 @@ Two numbers per review, both computed from the same forward pass:
     low burstiness is the tell. This is the cheaper half of the DetectGPT idea
     and it survives paraphrasing better than perplexity alone.
 
-This is the slowest thing in the project — roughly 26 reviews/second on CPU —
-so results are cached to parquet and only unseen text is ever scored. Batches
-are length-bucketed, which removes most of the padding waste and is worth about
-a third of the runtime.
+This is the slowest thing in the project, so results are cached to parquet,
+only unseen text is ever scored, and the cache is saved every
+``SAVE_EVERY`` texts so an interrupted run keeps what it finished. Batches are
+length-bucketed, which removes most of the padding waste.
 
 The cache key is a hash of the **body text**, not the ``review_id``. Perplexity
 is a pure function of the text, so keying it by identity would score identical
-bodies twice and would throw the whole cache away whenever ids are reassigned —
-which happens every time a corpus is regenerated.
+bodies twice and would throw the whole cache away whenever ids are reassigned.
+Because the key is the text alone, one cache serves every corpus.
+
+There is no fallback model. Scores from two language models are on different
+scales, and a cache that silently mixed them would hand the credibility model
+numbers it was never trained on. If the configured model cannot load, scoring
+fails and says so.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -38,6 +45,7 @@ from src.logging_conf import get_logger, timed
 log = get_logger(__name__)
 
 COLUMNS = ["ling_perplexity", "ling_burstiness"]
+SAVE_EVERY = 20_000
 
 
 def available() -> bool:
@@ -47,7 +55,7 @@ def available() -> bool:
 class PerplexityScorer:
     """Wraps a causal LM and returns per-document NLL mean and dispersion."""
 
-    def __init__(self, model_id: str, fallback_id: str = "gpt2", max_tokens: int = 256) -> None:
+    def __init__(self, model_id: str, max_tokens: int = 256) -> None:
         if not available():  # pragma: no cover
             raise RuntimeError("torch and transformers are required for perplexity scoring")
         import torch
@@ -55,23 +63,18 @@ class PerplexityScorer:
 
         self.torch = torch
         self.max_tokens = max_tokens
-
-        try:
-            self.tokenizer = AutoTokenizer.from_pretrained(model_id)
-            self.model = AutoModelForCausalLM.from_pretrained(model_id)
-            self.model_id = model_id
-        except Exception as exc:  # pragma: no cover - network/cache dependent
-            log.warning("perplexity: %s unavailable (%s); falling back to %s", model_id, type(exc).__name__, fallback_id)
-            self.tokenizer = AutoTokenizer.from_pretrained(fallback_id)
-            self.model = AutoModelForCausalLM.from_pretrained(fallback_id)
-            self.model_id = fallback_id
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+        self.model = AutoModelForCausalLM.from_pretrained(model_id)
+        self.model_id = model_id
 
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model.to(self.device).eval()
         if self.device == "cpu":
-            torch.set_num_threads(max(1, (torch.get_num_threads() or 4)))
+            # torch defaults to physical cores; the vocabulary projection that
+            # dominates here still gains from the hyperthreads.
+            torch.set_num_threads(os.cpu_count() or 4)
         log.info("perplexity: %s on %s", self.model_id, self.device)
 
     def score(self, texts: list[str], batch_size: int = 32) -> tuple[np.ndarray, np.ndarray]:
@@ -173,7 +176,12 @@ def save_cache(cfg: Config, cache: pd.DataFrame) -> Path:
     return path
 
 
-def build_cache(cfg: Config, df: pd.DataFrame, batch_size: int | None = None) -> pd.DataFrame:
+def build_cache(
+    cfg: Config,
+    df: pd.DataFrame,
+    batch_size: int | None = None,
+    progress: Callable[[float, str], None] | None = None,
+) -> pd.DataFrame:
     """Score any text not already cached and persist the result.
 
     Returns the full cache indexed by the body's content hash.
@@ -187,40 +195,37 @@ def build_cache(cfg: Config, df: pd.DataFrame, batch_size: int | None = None) ->
         log.info("perplexity: cache hit for all %d reviews (%d distinct texts)", len(df), len(wanted))
         return cache
 
-    log.info(
-        "perplexity: %d cached, %d distinct texts to score (%d reviews, %d duplicate bodies skipped)",
-        len(cache),
-        len(todo),
-        len(df),
-        len(df) - len(wanted),
-    )
-    scorer = PerplexityScorer(
-        cfg.models.perplexity_model,
-        cfg.models.perplexity_fallback,
-        max_tokens=cfg.features.perplexity_max_tokens,
-    )
-    texts = todo["body"].astype("string").fillna("").tolist()
+    log.info("perplexity: %d distinct texts to score, %d already cached", len(todo), len(wanted) - len(todo))
+    scorer = PerplexityScorer(cfg.models.perplexity_model, max_tokens=cfg.features.perplexity_max_tokens)
 
-    with timed(log, "perplexity scoring") as meta:
-        mean_nll, std_nll = scorer.score(texts, batch_size=batch_size or cfg.features.perplexity_batch_size)
-        meta["n"] = len(texts)
-        meta["model"] = scorer.model_id
+    for start in range(0, len(todo), SAVE_EVERY):
+        chunk = todo.iloc[start : start + SAVE_EVERY]
+        if progress:
+            progress(start / len(todo), f"scoring token surprisal ({start:,} of {len(todo):,} texts)")
+        with timed(log, "perplexity scoring") as meta:
+            mean_nll, std_nll = scorer.score(
+                chunk["body"].astype("string").fillna("").tolist(),
+                batch_size=batch_size or cfg.features.perplexity_batch_size,
+            )
+            meta["n"] = len(chunk)
+        fresh = pd.DataFrame(
+            {
+                KEY: chunk[KEY].to_numpy(),
+                "ling_perplexity": mean_nll,
+                # Coefficient of variation of token surprisal, guarded against
+                # the degenerate mean-zero case rather than emitting an inf.
+                "ling_burstiness": np.where(
+                    np.isfinite(mean_nll) & (np.abs(mean_nll) > 1e-9),
+                    std_nll / np.maximum(mean_nll, 1e-9),
+                    np.nan,
+                ),
+            }
+        ).set_index(KEY)
+        # concat against an empty frame drops dtypes (and warns), so skip it.
+        cache = fresh if cache.empty else pd.concat([cache, fresh])
+        cache = cache[~cache.index.duplicated(keep="last")]
+        save_cache(cfg, cache)
 
-    fresh = pd.DataFrame(
-        {
-            KEY: todo[KEY].to_numpy(),
-            "ling_perplexity": mean_nll,
-            # Coefficient of variation of token surprisal. Guarded against the
-            # degenerate mean-zero case rather than emitting an inf.
-            "ling_burstiness": np.where(
-                np.isfinite(mean_nll) & (np.abs(mean_nll) > 1e-9), std_nll / np.maximum(mean_nll, 1e-9), np.nan
-            ),
-        }
-    ).set_index(KEY)
-
-    cache = pd.concat([cache, fresh])
-    cache = cache[~cache.index.duplicated(keep="last")]
-    save_cache(cfg, cache)
     log.info("perplexity: cache now holds %d distinct texts", len(cache))
     return cache
 
@@ -231,17 +236,3 @@ def lookup(cache: pd.DataFrame, bodies: pd.Series) -> pd.DataFrame:
         return pd.DataFrame({c: np.nan for c in COLUMNS}, index=range(len(bodies)))
     out = cache.reindex(pd.Index(text_keys(bodies).to_numpy(), name=KEY))[COLUMNS]
     return out.reset_index(drop=True)
-
-
-def main() -> None:  # pragma: no cover - CLI helper for warming the cache
-    from src.config import get_config
-    from src.models.sentiment import load_corpus
-
-    cfg = get_config()
-    df = load_corpus(cfg)
-    build_cache(cfg, df)
-    print(f"perplexity cache -> {artifacts.perplexity_cache(cfg)}  ({len(df)} reviews)")
-
-
-if __name__ == "__main__":  # pragma: no cover
-    main()

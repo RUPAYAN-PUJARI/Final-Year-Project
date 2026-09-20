@@ -1,8 +1,9 @@
 /**
  * Typed client for the TrustLens API.
  *
- * Types mirror `src/api/schemas.py`. In development requests go through Vite's
- * proxy to `/api/v1`; set `VITE_API_BASE` to point at a deployed API instead.
+ * Types mirror `src/api/schemas.py` and the report written by
+ * `src/runs/executor.py`. In development requests go through Vite's proxy to
+ * `/api/v1`; set `VITE_API_BASE` to point at a deployed API instead.
  */
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
@@ -21,10 +22,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`${BASE}${path}`, {
-      headers: { Accept: 'application/json' },
-      ...init,
-    })
+    response = await fetch(`${BASE}${path}`, { headers: { Accept: 'application/json' }, ...init })
   } catch {
     throw new ApiError(
       'Could not reach the TrustLens API.',
@@ -32,7 +30,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       'Start it with `python -m src.cli serve`, then reload this page.',
     )
   }
-
   if (!response.ok) {
     let detail: string | undefined
     try {
@@ -50,256 +47,363 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T
 }
 
+function post<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 /* ---------------------------------------------------------------- types -- */
 
-export interface Health {
-  status: 'ok' | 'degraded'
-  version: string
-  corpus_loaded: boolean
-  reviews: number
-  products: number
-  configuration: string | null
-  message: string | null
+export type FamilyStatus = 'active' | 'partial' | 'unavailable' | 'disabled'
+
+export interface FamilyIndicator {
+  family: string
+  status: FamilyStatus
+  active: string[]
+  skipped: Record<string, string>
 }
 
-export interface CorpusOverview {
-  reviews: number
-  products: number
-  reviewers: number
-  mean_weight: number | null
-  low_credibility_share: number | null
-  mean_naive: number | null
-  date_range: { start: string | null; end: string | null }
-  loaded_at: string | null
-  configuration: string
+export interface Tier {
+  level: 'high' | 'moderate' | 'low'
+  reason: string
 }
 
-export interface ProductListItem {
-  product_id: string
-  category: string | null
-  review_count: number
-  reviewer_count: number
-  mean_rating: number | null
+export interface SliceInfo {
+  id: string
+  label: string
+  approx_size: number
+  cached: boolean
+}
+
+export interface Capabilities {
+  has_reviewer_id: boolean
+  has_timestamp: boolean
+  has_verified_flag: boolean
+  has_weak_labels: boolean
+  has_product_id: boolean
+  has_helpful_votes: boolean
+  has_category: boolean
+  timestamp_resolution: string | null
+  rating_scale: string
+  approx_size: number
+  language: string
+}
+
+export interface DatasetCard {
+  id: string
+  display_name: string
+  source: string
+  licence: string
+  licence_source: string
+  citation: string
+  homepage: string
+  description: string
+  notes: string[]
+  approx_size: number
+  capabilities: Capabilities
+  families: FamilyIndicator[]
+  tier: Tier
+  slices: SliceInfo[]
+  availability: string
+  withheld_reason: string | null
+}
+
+export interface Catalogue {
+  datasets: DatasetCard[]
+  withheld: { id: string; display_name: string; licence: string; reason: string }[]
+  sample_sizes: number[]
+  instrument_built: boolean
+}
+
+export interface RunSummary {
+  dataset: string
+  slice: string
+  licence: string
+  n: number
+  sample_size_requested: number | null
+  pool_rows: number
   naive: number | null
   trust_weighted: number | null
-  manipulation_index: number | null
-  manipulation_exposure: number | null
+  delta: number | null
+  delta_ci: [number, number] | null
+  exposure: number | null
   low_credibility_share: number | null
-  first_review: string | null
-  last_review: string | null
+  tier: Tier
+  plan_id: string
+  active: string[]
+  families: Record<string, FamilyStatus>
+  instrument_id: string
 }
 
-export interface Page<T> {
-  total: number
-  page: number
-  page_size: number
-  pages: number
-  items: T[]
+export interface RunStatus {
+  run_id: string
+  dataset_id: string
+  slice_id: string
+  sample_size: number | null
+  families: string[] | null
+  seed: number
+  status: 'queued' | 'running' | 'done' | 'failed'
+  stage: string
+  progress: number
+  message: string | null
+  error: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  summary: RunSummary | null
 }
 
-export interface SentimentBlock {
+export interface Verdict {
   naive: number | null
   trust_weighted: number | null
   manipulation_index: number | null
   manipulation_exposure: number | null
   hard_filtered: number | null
-  ci_95: number[]
-  confidence: 'high' | 'medium' | 'low' | 'none'
+  sample_confidence: string
   note: string | null
-}
-
-export interface FlaggedCluster {
-  cluster_id: number
-  size: number
+  weight_stats: Record<string, number>
+  delta_ci: [number, number] | null
+  naive_ci: [number, number] | null
+  trust_ci: [number, number] | null
+  bootstrap_iterations: number
+  n: number
   mean_weight: number | null
-  reason: string
-  sample: string | null
-  review_ids: string[]
+  low_credibility_share: number | null
 }
 
-export interface TemporalAnomaly {
-  window_start: string | null
-  z_score: number | null
+export interface PlanPayload {
+  id: string
+  fields: string[]
+  active: string[]
+  skipped: Record<string, string>
+  families: Record<string, { status: FamilyStatus; active: string[]; skipped: string[] }>
+  tier: Tier
+}
+
+export interface TimelinePoint {
+  date: string
   review_count: number
-  mean_rating: number | null
-}
-
-export interface ProductReport {
-  product_id: string
-  category: string | null
-  review_count: number
-  reviewer_count: number
-  mean_rating: number | null
-  rating_histogram: { rating: number; count: number }[]
-  sentiment: SentimentBlock
-  weights: number[]
-  weight_histogram: { bin_start: number; bin_end: number; count: number }[]
-  weight_stats: Record<string, number | null>
-  flagged_clusters: FlaggedCluster[]
-  temporal_anomalies: TemporalAnomaly[]
-  bootstrap: {
-    delta_ci: number[]
-    naive_ci: number[]
-    trust_ci: number[]
-    delta_std: number
-    iterations: number
-  } | null
-  date_range: { start: string | null; end: string | null }
-  computed_at: string
-}
-
-export type Band = 'credible' | 'uncertain' | 'doubtful' | 'low'
-
-export interface ReviewItem {
-  review_id: string
-  reviewer_ref: string
-  rating: number | null
-  title: string | null
-  body: string
-  timestamp: string | null
-  verified_purchase: boolean | null
-  helpful_votes: number
-  s: number | null
-  w: number | null
-  p_manipulated: number | null
-  band: Band
-}
-
-export interface Explanation {
-  review_id: string
-  product_id: string | null
-  rating: number | null
-  sentiment: number | null
-  weight: number
-  p_manipulated: number
-  p_tabular: number
-  p_text: number
-  summary: string
-  reasons: string[]
-  reason_detail: {
-    feature: string
-    value: number
-    shap_value: number
-    text: string
-    direction: string
-  }[]
-  contributions: { feature: string; value: number; shap_value: number }[]
-  backend: string
-  disclaimer: string
+  naive: number | null
+  trust: number | null
+  mean_w: number | null
+  low_share: number | null
+  in_burst: boolean
 }
 
 export interface NetworkNode {
   id: string
-  kind: 'product' | 'reviewer'
+  kind: 'reviewer' | 'product'
   label: string
-  focus: boolean
   reviews: number
   degree: number
   mean_weight: number | null
   cluster: number
 }
 
-export interface NetworkEdge {
-  source: string
-  target: string
-  weight: number | null
-  rating: number | null
-}
-
-export interface Network {
-  product_id: string
+export interface NetworkPayload {
+  available: true
   nodes: NetworkNode[]
-  edges: NetworkEdge[]
-  truncated: boolean
+  edges: { source: string; target: string; weight: number | null; rating: number | null }[]
   clusters: { cluster_id: number; size: number }[]
+  truncated: boolean
+  shown_reviewers: number
+  repeat_reviewers: number
 }
 
-export interface TimelinePoint {
-  date: string | null
-  review_count: number
-  mean_rating: number | null
-  mean_sentiment: number | null
-  mean_weight: number | null
-  arrival_zscore: number | null
-  in_burst: boolean
-}
-
-export interface Timeline {
-  product_id: string
+export interface TimelinePayload {
+  available: true
+  resolution: string
   points: TimelinePoint[]
-  burst_windows: { start: string | null; z_score: number | null; review_count: number }[]
-  change_points: (string | null)[]
+  burst_windows: { start: string; end: string; reviews: number }[]
+  change_points: string[]
+  note: string | null
 }
 
-export interface IngestJob {
-  job_id: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
-  filename: string | null
-  rows_in: number
-  rows_accepted: number
-  message: string | null
+export interface Unavailable {
+  available: false
+  reason: string
 }
 
-/* -------------------------------------------------------------- methods -- */
-
-const qs = (params: Record<string, string | number | boolean | null | undefined>) => {
-  const search = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== null && value !== undefined && value !== '') search.set(key, String(value))
+export interface RunReport {
+  run: {
+    run_id: string
+    dataset_id: string
+    slice_id: string
+    seed: number
+    sample_size_requested: number | null
+    families_requested: string[] | null
+    created_at: string
+    finished_at: string
   }
-  const out = search.toString()
-  return out ? `?${out}` : ''
+  dataset: {
+    display_name: string
+    slice_label: string
+    source: string
+    licence: string
+    licence_source: string
+    citation: string
+    homepage: string
+    notes: string[]
+    capabilities: Capabilities
+  }
+  load: {
+    rows_read: number
+    rows_kept: number
+    pool_complete: boolean
+    drop_reasons: Record<string, number>
+    notes: string[]
+    excluded_for_instrument: { reviews: number; products: number }
+    pool_rows: number
+    sample_size_requested: number | null
+    sample_size: number
+  }
+  plan: PlanPayload
+  instrument: {
+    id: string
+    trained_at: string
+    reference: Record<string, string | number>
+    plan_metrics: Record<string, number>
+  }
+  verdict: Verdict
+  strip: number[]
+  histograms: {
+    weight: { bin_start: number; bin_end: number; count: number }[]
+    rating: { rating: number; count: number }[]
+  }
+  drivers: {
+    delta: number
+    reviews: { review_id: string; product_id: string; contribution: number; w: number; s: number; rating: number }[]
+    products: { product_id: string; contribution: number; reviews: number; mean_w: number; naive: number }[]
+  }
+  timeline: TimelinePayload | Unavailable
+  network: NetworkPayload | Unavailable
+  features: { imputed: { feature: string; fill_value: number; rows_imputed: number }[]; timings: unknown[] }
+  caption: string
 }
+
+export interface ReviewItem {
+  review_id: string
+  product_id: string
+  reviewer_ref: string | null
+  rating: number | null
+  title: string | null
+  body: string
+  timestamp: string | null
+  verified_purchase: boolean | null
+  helpful_votes: number | null
+  s: number | null
+  w: number | null
+  p_manipulated: number | null
+  contribution: number | null
+  band: string
+}
+
+export interface ReviewPage {
+  total: number
+  page: number
+  page_size: number
+  pages: number
+  sort: string
+  items: ReviewItem[]
+}
+
+export interface Explanation {
+  review_id: string
+  rating: number
+  s: number
+  weight: number
+  p_manipulated: number
+  p_tabular: number
+  p_text: number
+  summary: string
+  reasons: string[]
+  reason_detail: { feature: string; text: string; direction: string; value: number; shap_value: number }[]
+  contributions: { feature: string; value: number; shap_value: number }[]
+  backend: string
+  disclaimer: string
+}
+
+export interface ComparisonRow extends RunSummary {
+  run_id: string
+  comparable: boolean
+  issues: string[]
+}
+
+export interface Comparison {
+  reference_run: string
+  comparable: boolean
+  warnings: string[]
+  notices: string[]
+  headline: string
+  runs: ComparisonRow[]
+}
+
+export interface Health {
+  status: 'ok' | 'degraded'
+  version: string
+  instrument: { built: boolean; id: string | null; trained_at: string | null; message: string | null }
+  runs: Record<string, number>
+}
+
+export interface InstrumentCard {
+  id: string
+  trained_at: string
+  reference: Record<string, never> & {
+    display_name: string
+    dataset_id: string
+    licence: string
+    citation: string
+    sample_size: number
+    injected: number
+    injection_rate: number
+    campaigns: Record<string, number>
+  }
+  text_corpus: { name: string; licence: string; citation: string; metrics: Record<string, number> }
+  sentiment: Record<string, number | string>
+  sentiment_verdict: string
+  embedding_backend: string
+  perplexity_model: string | null
+  plan: PlanPayload
+  metrics: Record<string, number | string | Record<string, number>>
+}
+
+/* --------------------------------------------------------------- client -- */
 
 export const api = {
   health: () => request<Health>('/health'),
+  instrument: () => request<InstrumentCard>('/instrument'),
+  catalogue: () => request<Catalogue>('/datasets'),
+  upload: (form: FormData) =>
+    request<DatasetCard>('/datasets/upload', { method: 'POST', body: form }),
 
-  overview: () => request<CorpusOverview>('/overview'),
-
-  categories: () => request<string[]>('/categories'),
-
-  products: (params: {
-    page?: number
-    page_size?: number
-    search?: string
-    category?: string | null
-    sort?: string
-    descending?: boolean
-  } = {}) => request<Page<ProductListItem>>(`/products${qs(params)}`),
-
-  report: (productId: string, refresh = false) =>
-    request<ProductReport>(`/products/${encodeURIComponent(productId)}/report${qs({ refresh })}`),
-
+  startRun: (body: {
+    dataset_id: string
+    slice_id: string
+    sample_size: number | 'all'
+    families?: string[] | null
+  }) => post<RunStatus>('/runs', body),
+  runs: () => request<RunStatus[]>('/runs'),
+  run: (runId: string) => request<RunStatus>(`/runs/${runId}`),
+  report: (runId: string) => request<RunReport>(`/runs/${runId}/report`),
   reviews: (
-    productId: string,
-    params: {
-      page?: number
-      page_size?: number
-      sort?: string
-      descending?: boolean
-      max_weight?: number | null
-    } = {},
-  ) =>
-    request<Page<ReviewItem>>(
-      `/products/${encodeURIComponent(productId)}/reviews${qs(params)}`,
-    ),
-
-  network: (productId: string, maxNodes?: number) =>
-    request<Network>(
-      `/products/${encodeURIComponent(productId)}/network${qs({ max_nodes: maxNodes })}`,
-    ),
-
-  timeline: (productId: string) =>
-    request<Timeline>(`/products/${encodeURIComponent(productId)}/timeline`),
-
-  explanation: (reviewId: string) =>
-    request<Explanation>(`/reviews/${encodeURIComponent(reviewId)}/explanation`),
-
-  upload: async (file: File): Promise<IngestJob> => {
-    const form = new FormData()
-    form.append('file', file)
-    return request<IngestJob>('/ingest', { method: 'POST', body: form })
+    runId: string,
+    options: { page: number; size: number; sort: string; order: 'asc' | 'desc'; maxWeight: number | null },
+  ) => {
+    const query = new URLSearchParams({
+      page: String(options.page),
+      size: String(options.size),
+      sort: options.sort,
+      order: options.order,
+    })
+    if (options.maxWeight !== null) query.set('max_weight', String(options.maxWeight))
+    return request<ReviewPage>(`/runs/${runId}/reviews?${query}`)
   },
+  explanation: (runId: string, reviewId: string) =>
+    request<Explanation>(`/runs/${runId}/reviews/${encodeURIComponent(reviewId)}/explanation`),
+  compare: (runIds: string[]) => post<Comparison>('/compare', { run_ids: runIds }),
 
-  ingestStatus: (jobId: string) => request<IngestJob>(`/ingest/${encodeURIComponent(jobId)}`),
+  exportUrl: (runId: string, format: 'csv' | 'pdf') => `${BASE}/runs/${runId}/export.${format}`,
 }

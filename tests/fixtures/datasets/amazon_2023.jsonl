@@ -1,0 +1,5 @@
+{"rating": 5.0, "title": "Lovely scent", "text": "This spray smells really good and lasts all day.", "images": [], "asin": "B001", "parent_asin": "P001", "user_id": "U1", "timestamp": 1588687728923, "helpful_vote": 0, "verified_purchase": true}
+{"rating": 4.0, "title": "Works", "text": "Does what I need it to do, wish it were cheaper.", "images": [], "asin": "B002", "parent_asin": "P001", "user_id": "U2", "timestamp": 1588615855070, "helpful_vote": 3, "verified_purchase": false}
+{"rating": 1.0, "title": "Broke", "text": "Stopped working after two weeks of light use.", "images": [{"small_image_url": "x"}], "asin": "B003", "parent_asin": "P002", "user_id": "U1", "timestamp": 1589665266052, "helpful_vote": 12, "verified_purchase": true}
+{"rating": 5.0, "title": "Yes!", "text": "Great.", "images": [], "asin": "B004", "parent_asin": "P002", "user_id": "U3", "timestamp": 1589665266999, "helpful_vote": 0, "verified_purchase": true}
+{"rating": 3.0, "title": "Fine", "text": "It is fine for the price, nothing special here.", "images": [], "asin": "B005", "parent_asin": "P003", "user_id": "U4", "timestamp": 1600000000000, "helpful_vote": 1, "verified_purchase": true}

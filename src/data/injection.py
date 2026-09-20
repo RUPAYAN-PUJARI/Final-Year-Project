@@ -1,0 +1,360 @@
+"""Manipulation campaigns injected into a real corpus (BUILD_SPEC §7.3.1, §8.1).
+
+No public e-commerce corpus carries verified fraud labels. The instrument
+therefore learns from, and is tested against, manipulation whose every row is
+known because this module put it there:
+
+``ring``
+    A group of new accounts hits three to five products inside a short window.
+    Half the time they post light rewordings of one seed text; this is what the
+    relational family exists to catch. Rayana & Akoglu (KDD 2015) is the model.
+``shill``
+    One new account, one extreme review. Account history gives nothing away,
+    so only the text and its timing can.
+``hired``
+    An established reviewer from the host corpus paid to post a few reviews.
+    Every reviewer-level aggregate reads as organic, which is the camouflage
+    Dou et al. (CIKM 2020) describe. Without these, a detector could win on
+    account age alone and report a number that says more about this module than
+    about the method.
+
+Text comes from the Salminen corpus's injection pool, never from the host:
+machine-generated (``CG``) or human-written (``OR``), at a configurable mix,
+and preferring the product categories closest to the host's domain. Copying the
+host's own reviews would plant an exact twin beside every injected row, and the
+model would learn "has a twin" instead of anything about manipulation.
+
+Every injected row carries ``is_synthetic=True``, ``source='injection'`` and
+``label_weak=1``, and respects the host's capability declaration: nothing is
+injected into a field the host lacks, and on a day-resolution corpus injected
+timestamps are day-resolution too, so they cannot stand out by time of day.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from src.config import InjectionConfig
+from src.data import schema
+from src.datasets.base import DatasetCapabilities
+from src.logging_conf import get_logger
+
+log = get_logger(__name__)
+
+KINDS = ("ring", "shill", "hired")
+
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+#: Word swaps that keep meaning, so a ring's copies stay near-duplicates of the
+#: seed rather than drifting into independent reviews.
+_SWAPS = {
+    "great": "excellent", "excellent": "great", "good": "nice", "nice": "good",
+    "love": "really like", "really": "truly", "very": "really", "product": "item",
+    "item": "product", "bought": "purchased", "purchased": "bought", "works": "functions",
+    "recommend": "suggest", "happy": "pleased", "pleased": "happy", "price": "cost",
+    "quality": "build", "perfect": "ideal", "awesome": "fantastic", "bad": "poor", "poor": "bad",
+}
+
+
+@dataclass
+class TextPool:
+    """Texts that may be injected, drawn without replacement until exhausted."""
+
+    machine: pd.DataFrame  # text, rating
+    human: pd.DataFrame  # text, rating
+    rng: np.random.Generator
+    _used: set[str] = field(default_factory=set)
+    reuses: int = 0
+    polarity_fallbacks: int = 0
+
+    @classmethod
+    def from_corpus(cls, corpus: pd.DataFrame, categories: list[str] | None, seed: int) -> "TextPool":
+        pool = corpus[corpus["pool"] == "injection"]
+        if categories:
+            preferred = pool[pool["category"].isin(categories)]
+            pool = preferred if len(preferred) >= 200 else pool
+        return cls(
+            machine=pool[pool["machine"] == 1][["text", "rating"]].reset_index(drop=True),
+            human=pool[pool["machine"] == 0][["text", "rating"]].reset_index(drop=True),
+            rng=np.random.default_rng(seed),
+        )
+
+    def draw(self, kind: str, polarity: str, n: int) -> list[str]:
+        if n <= 0:
+            return []
+        frame = self.machine if kind == "machine" else self.human
+        if frame.empty:
+            frame = self.human if kind == "machine" else self.machine
+        wanted = frame["rating"] >= 4 if polarity == "positive" else frame["rating"] <= 2
+        candidates = frame.loc[wanted, "text"]
+        if candidates.empty:
+            # No text of that polarity in the pool. Using the rest is better
+            # than failing, but the injected rating then disagrees with its
+            # text, which is itself a signal, so the count is recorded.
+            candidates = frame["text"]
+            self.polarity_fallbacks += n
+        if candidates.empty:
+            raise ValueError("the injection text pool is empty")
+        fresh = candidates[~candidates.isin(self._used)]
+        take = fresh.sample(n=min(n, len(fresh)), random_state=int(self.rng.integers(2**31 - 1))).tolist()
+        self._used.update(take)
+        shortfall = n - len(take)
+        if shortfall:
+            # Pool exhausted: reuse, reworded, rather than repeat verbatim.
+            extra = candidates.sample(n=shortfall, replace=True, random_state=int(self.rng.integers(2**31 - 1)))
+            take += [perturb(t, self.rng) for t in extra]
+            self.reuses += shortfall
+        return take
+
+
+def perturb(text: str, rng: np.random.Generator) -> str:
+    """A light rewording: sentence order and a few word swaps. Stays a near-duplicate."""
+    sentences = [s for s in _SENTENCE_RE.split(text.strip()) if s]
+    if len(sentences) > 2 and rng.random() < 0.6:
+        head, rest = sentences[0], sentences[1:]
+        rng.shuffle(rest)
+        sentences = [head, *rest]
+    words = " ".join(sentences).split(" ")
+    for i, word in enumerate(words):
+        key = word.lower().strip(".,!?")
+        if key in _SWAPS and rng.random() < 0.35:
+            words[i] = word.replace(word.strip(".,!?"), _SWAPS[key])
+    return " ".join(words)
+
+
+def _title(text: str) -> str:
+    first = _SENTENCE_RE.split(text.strip())[0]
+    return " ".join(first.split()[:6]).rstrip(".,!?")
+
+
+@dataclass
+class _Context:
+    host: pd.DataFrame
+    caps: DatasetCapabilities
+    cfg: InjectionConfig
+    pool: TextPool
+    rng: np.random.Generator
+    seed: int
+    targets: pd.DataFrame  # product_id, weight, first, last, category
+    rows: list[dict] = field(default_factory=list)
+
+    def account(self, tag: str) -> str:
+        return f"inj{self.seed}-{tag}"
+
+    def when(self, lo: pd.Timestamp, hi: pd.Timestamp) -> pd.Timestamp:
+        span = max((hi - lo).total_seconds(), 3600.0)
+        ts = lo + pd.Timedelta(seconds=float(self.rng.uniform(0, span)))
+        return ts.normalize() if self.caps.timestamp_resolution == "day" else ts
+
+    def rating(self, polarity: str) -> float:
+        if polarity == "positive":
+            return 5.0 if self.rng.random() < 0.72 else 4.0
+        return 1.0 if self.rng.random() < 0.75 else 2.0
+
+    def emit(self, *, product: pd.Series, reviewer: str | None, text: str, polarity: str, ts, kind: str) -> None:
+        row = {
+            "product_id": product["product_id"],
+            "rating": self.rating(polarity),
+            "title": _title(text),
+            "body": text,
+            "_campaign": kind,
+        }
+        if self.caps.has_reviewer_id:
+            row["reviewer_id"] = reviewer
+        if self.caps.has_timestamp:
+            row["timestamp"] = ts
+        if self.caps.has_verified_flag:
+            # Incentivised reviews on genuine purchases are now the dominant
+            # form of review fraud, so the flag is informative, not decisive.
+            row["verified_purchase"] = bool(self.rng.random() < 0.5)
+        if self.caps.has_helpful_votes:
+            row["helpful_votes"] = int(self.rng.poisson(0.2))
+        if self.caps.has_category:
+            row["product_category"] = product["category"]
+        self.rows.append(row)
+
+    def window(self, products: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]:
+        """A short campaign window inside the targets' shared active period."""
+        if not self.caps.has_timestamp:
+            return pd.NaT, pd.NaT
+        lo, hi = products["first"].max(), products["last"].min()
+        if lo >= hi:
+            lo, hi = products["first"].min(), products["last"].max()
+        start = self.when(lo, hi)
+        days = int(self.rng.integers(self.cfg.campaign_days[0], self.cfg.campaign_days[1] + 1))
+        return start, start + pd.Timedelta(days=days)
+
+
+def _targets(host: pd.DataFrame, caps: DatasetCapabilities, min_reviews: int) -> pd.DataFrame:
+    grouped = host.groupby("product_id")
+    out = pd.DataFrame({"count": grouped.size()})
+    if caps.has_timestamp:
+        out["first"] = grouped["timestamp"].min()
+        out["last"] = grouped["timestamp"].max()
+    out["category"] = grouped["product_category"].first() if caps.has_category else pd.NA
+    out = out[out["count"] >= min_reviews]
+    if out.empty:
+        raise ValueError(f"no product has {min_reviews}+ reviews to host an injected campaign")
+    # Campaigns go where the attention is: an obscure listing is not worth buying reviews for.
+    out["weight"] = out["count"] / out["count"].sum()
+    return out.reset_index()
+
+
+def _ring(ctx: _Context, budget: int, polarity: str) -> int:
+    k = int(ctx.rng.integers(ctx.cfg.ring_targets[0], ctx.cfg.ring_targets[1] + 1))
+    idx = ctx.rng.choice(len(ctx.targets), size=min(k, len(ctx.targets)), replace=False, p=ctx.targets["weight"])
+    products = ctx.targets.iloc[idx]
+    lo, hi = ctx.window(products)
+
+    size = int(ctx.rng.integers(ctx.cfg.ring_size[0], ctx.cfg.ring_size[1] + 1))
+    per_member = [
+        int(ctx.rng.integers(ctx.cfg.ring_reviews_per_member[0], ctx.cfg.ring_reviews_per_member[1] + 1))
+        for _ in range(size)
+    ]
+    total = min(sum(per_member), budget)
+    kind = "machine" if ctx.rng.random() < ctx.cfg.machine_text_share else "human"
+    if ctx.rng.random() < ctx.cfg.near_duplicate_share:
+        seed_text = ctx.pool.draw(kind, polarity, 1)[0]
+        texts = [perturb(seed_text, ctx.rng) for _ in range(total)]
+    else:
+        texts = ctx.pool.draw(kind, polarity, total)
+
+    campaign = len(ctx.rows)
+    written = 0
+    for member, n in enumerate(per_member):
+        order = ctx.rng.permutation(len(products))
+        for j in range(n):
+            if written >= total:
+                return written
+            ctx.emit(
+                product=products.iloc[order[j % len(products)]],
+                reviewer=ctx.account(f"ring{campaign}-{member}"),
+                text=texts[written],
+                polarity=polarity,
+                ts=ctx.when(lo, hi) if ctx.caps.has_timestamp else pd.NaT,
+                kind="ring",
+            )
+            written += 1
+    return written
+
+
+def _shill(ctx: _Context, polarity: str) -> int:
+    product = ctx.targets.iloc[int(ctx.rng.choice(len(ctx.targets), p=ctx.targets["weight"]))]
+    kind = "machine" if ctx.rng.random() < ctx.cfg.machine_text_share else "human"
+    ts = ctx.when(product["first"], product["last"]) if ctx.caps.has_timestamp else pd.NaT
+    ctx.emit(
+        product=product,
+        reviewer=ctx.account(f"shill{len(ctx.rows)}"),
+        text=ctx.pool.draw(kind, polarity, 1)[0],
+        polarity=polarity,
+        ts=ts,
+        kind="shill",
+    )
+    return 1
+
+
+def _hired(ctx: _Context, budget: int, polarity: str, for_hire: np.ndarray) -> int:
+    if not len(for_hire):
+        return 0
+    k = int(ctx.rng.integers(ctx.cfg.ring_targets[0], ctx.cfg.ring_targets[1] + 1))
+    idx = ctx.rng.choice(len(ctx.targets), size=min(k, len(ctx.targets)), replace=False, p=ctx.targets["weight"])
+    products = ctx.targets.iloc[idx]
+    lo, hi = ctx.window(products)
+    accounts = ctx.rng.choice(for_hire, size=min(len(for_hire), int(ctx.rng.integers(3, 9))), replace=False)
+    written = 0
+    for account in accounts:
+        for j in range(int(ctx.rng.integers(1, 3))):
+            if written >= budget:
+                return written
+            # Hired writers mostly write their own copy; that is what they are paid for.
+            kind = "human" if ctx.rng.random() < 0.8 else "machine"
+            ctx.emit(
+                product=products.iloc[j % len(products)],
+                reviewer=str(account),
+                text=ctx.pool.draw(kind, polarity, 1)[0],
+                polarity=polarity,
+                ts=ctx.when(lo, hi) if ctx.caps.has_timestamp else pd.NaT,
+                kind="hired",
+            )
+            written += 1
+    return written
+
+
+def inject(
+    host: pd.DataFrame,
+    caps: DatasetCapabilities,
+    *,
+    n: int,
+    pool: TextPool,
+    cfg: InjectionConfig,
+    seed: int,
+    polarity: str | None = None,
+    kinds: tuple[str, ...] = KINDS,
+) -> pd.DataFrame:
+    """Generate `n` injected reviews against products in `host`.
+
+    Returns only the injected rows, in contract dtypes, each labelled 1. With
+    `polarity` unset, a campaign is review bombing with probability
+    ``cfg.negative_campaign_share`` and promotional otherwise.
+    """
+    if n <= 0:
+        return schema.empty_frame().assign(_campaign=pd.Series(dtype="string"))
+    unknown = set(kinds) - set(KINDS)
+    if unknown:
+        raise ValueError(f"unknown campaign kinds {sorted(unknown)}")
+    if not caps.has_reviewer_id:
+        # Without accounts there is no ring and nobody to hire: only lone reviews.
+        kinds = ("shill",)
+    rng = np.random.default_rng(seed)
+    ctx = _Context(host, caps, cfg, pool, rng, seed, _targets(host, caps, cfg.min_target_reviews))
+
+    shares = {"ring": cfg.ring_share, "shill": cfg.shill_share, "hired": cfg.hired_share}
+    weights = np.array([shares[k] for k in kinds], dtype="float64")
+    budgets = np.floor(n * weights / weights.sum()).astype(int)
+    budgets[0] += n - budgets.sum()
+
+    for_hire = np.array([])
+    if "hired" in kinds:
+        history = host.groupby("reviewer_id").size()
+        for_hire = history[history >= 2].index.to_numpy()
+
+    def side() -> str:
+        return polarity or ("negative" if rng.random() < cfg.negative_campaign_share else "positive")
+
+    for kind, budget in zip(kinds, budgets):
+        written = 0
+        while written < budget:
+            if kind == "ring":
+                written += _ring(ctx, budget - written, side())
+            elif kind == "hired":
+                got = _hired(ctx, budget - written, side(), for_hire)
+                if got == 0:  # nobody to hire: make up the shortfall with shills
+                    kind = "shill"
+                written += got
+            else:
+                written += _shill(ctx, side())
+
+    out = pd.DataFrame(ctx.rows)
+    out["review_id"] = [f"inj{seed}_{i:06d}" for i in range(len(out))]
+    out["source"] = schema.INJECTION_SOURCE
+    out["is_synthetic"] = True
+    out["label_weak"] = 1
+    campaign = out.pop("_campaign").astype("string")
+    out = schema.coerce(out)
+    out["_campaign"] = campaign
+    if pool.reuses:
+        log.info("injection: text pool exhausted; %d texts reused with rewording", pool.reuses)
+    if pool.polarity_fallbacks:
+        log.warning(
+            "injection: %d reviews took text of the opposite polarity; the pool had none of theirs",
+            pool.polarity_fallbacks,
+        )
+    log.info(
+        "injection: %d reviews (%s)",
+        len(out),
+        ", ".join(f"{k}={int((campaign == k).sum())}" for k in KINDS if (campaign == k).any()),
+    )
+    return out

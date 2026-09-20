@@ -1,83 +1,108 @@
 # Results
 
-### Corpus
+Every number below is read from `reports/tables/`. Regenerate with `python -m src.cli reproduce`.
 
-`synthetic` — **49,406 reviews** across 600 products and 12,973 reviewers, 2023-01-03 to 2026-06-30. 5.3% of labelled rows are manipulated.
+## The instrument
 
-### Sentiment against the mandatory baselines
+`inst-20260920-3f9407e3`, trained 2026-09-20, seed 42.
+
+- **Reference corpus:** Amazon Fine Food Reviews (CC0-1.0), 50,000 reviews over 8,543 products, plus 4,348 injected reviews (8.0%) whose labels are known by construction.
+- **Text branch:** Salminen et al. fake reviews corpus (CC-BY-4.0), held-out ROC-AUC 0.9845 on human-versus-machine.
+- **Features:** 34 of 37. Skipped, because the reference corpus cannot support them: `beh_verified_purchase`, `beh_category_breadth`, `tmp_hour`.
+
+Full provenance: `reports/tables/instrument_card.md`.
+
+## Sentiment against the mandatory baselines
 
 | System | Accuracy | Macro-F1 | F1 neutral |
 | --- | ---: | ---: | ---: |
-| **TrustLens fine-tuned (linear)** | 0.9148 | **0.7997** | 0.5434 |
-| twitter-roberta (off-the-shelf) | 0.9030 | 0.6162 | 0.0501 |
-| VADER | 0.8422 | 0.5607 | 0.0793 |
-| TextBlob | 0.6925 | 0.5173 | 0.1285 |
+| **TrustLens (linear)** | 0.8640 | **0.6691** | 0.3511 |
+| twitter-roberta (off-the-shelf) | 0.8742 | **0.5808** | 0.0688 |
+| VADER | 0.8275 | **0.4960** | 0.0485 |
+| TextBlob | 0.7887 | **0.4797** | 0.1244 |
 
-Fine-tuned model beats every baseline by +0.1836 macro-F1.
+The trained model beats every baseline by +0.0883 macro-F1.
 
-The neutral class is where the lexicon methods collapse: three stars is a withheld judgement rather than a negative one, and a polarity lexicon has nothing to key on.
+- Scored on a seeded 4,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows.
 
-### Credibility model
+## Credibility model
 
 | Model | ROC-AUC | PR-AUC | F1 | ECE |
 | --- | ---: | ---: | ---: | ---: |
-| Tabular branch only | 0.9931 | 0.9707 | 0.9235 | 0.0048 |
-| Text branch only | 0.7698 | 0.6116 | 0.4564 | 0.1674 |
-| Fused, uncalibrated | 0.9818 | 0.9519 | 0.9259 | 0.0040 |
-| **Fused + isotonic** | **0.9815** | **0.9443** | **0.9259** | **0.0034** |
+| Tabular branch only | 0.9883 | 0.9353 | 0.8382 | 0.0181 |
+| Text branch only | 0.7740 | 0.5392 | 0.5407 | 0.0455 |
+| Fused, uncalibrated | 0.9846 | 0.9363 | 0.8715 | 0.0084 |
+| **Fused + isotonic** | **0.9844** | **0.9286** | **0.8820** | **0.0037** |
 
-Positive rate on the test split is 5.54%, so PR-AUC is the number to read. Isotonic calibration moved ECE from 0.0040 to 0.0034; weights span [0.000, 1.000] with mean 0.946. A collapsed weight range would drive Δ to zero at every contamination rate.
+Positive (injected) rate on the test split: 8.23%, so PR-AUC is the number to read. Weights span [0.000, 1.000], mean 0.916.
 
-Reliability diagram: `reports/figures/calibration.png`.
+Reliability diagram: `reports/figures/calibration.png`. Detail: `reports/tables/credibility_report.md`.
 
-**Worth stating plainly:** the tabular branch alone reaches PR-AUC 0.9707, above the fused model's 0.9443. The text branch is weak here (0.6116) and the fusion still gives it non-trivial weight, so combining costs a little rather than paying. That is a property of this corpus — a large share of its bought reviews are written in an ordinary register precisely so that text evidence will not catch them — and it is the kind of result the ablation exists to surface rather than hide.
-
-### Controlled contamination — the central experiment
+## Controlled contamination: the central experiment
 
 **Positive injection (promotional inflation)**
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **+0.0082** ± 0.0053 | +0.5351 | +0.5269 | 0.0308 |
-| 5% | **+0.0302** ± 0.0075 | +0.5568 | +0.5266 | 0.0779 |
-| 10% | **+0.0535** ± 0.0123 | +0.5803 | +0.5268 | 0.1281 |
-| 20% | **+0.0982** ± 0.0228 | +0.6249 | +0.5267 | 0.2243 |
+| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 |
+| 5% | **+0.0105** ± 0.0138 | +0.5017 | +0.4913 | 0.0629 |
+| 10% | **+0.0231** ± 0.0256 | +0.5161 | +0.4930 | 0.1075 |
+| 20% | **+0.0481** ± 0.0495 | +0.5444 | +0.4962 | 0.2005 |
 
-Monotonic: **True** · correlation r = **+1.0000** · Δ at 0% injection +0.0082 (the false-alarm floor)
+Monotonic: **True** · r = **+0.9999** · Δ at 0% injection -0.0029 (the hosts' own baseline) · recovery MAE 0.0084
 
 **Negative injection (review bombing)**
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **+0.0082** ± 0.0053 | +0.5351 | +0.5269 | 0.0308 |
-| 5% | **-0.0652** ± 0.0093 | +0.4612 | +0.5265 | 0.0813 |
-| 10% | **-0.1441** ± 0.0122 | +0.3822 | +0.5263 | 0.1320 |
-| 20% | **-0.2948** ± 0.0204 | +0.2318 | +0.5266 | 0.2266 |
+| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 |
+| 5% | **-0.0099** ± 0.0218 | +0.4747 | +0.4846 | 0.0645 |
+| 10% | **-0.0184** ± 0.0326 | +0.4652 | +0.4835 | 0.1117 |
+| 20% | **-0.0354** ± 0.0666 | +0.4450 | +0.4804 | 0.2072 |
 
-Monotonic: **True** · correlation r = **-0.9999** · Δ at 0% injection +0.0082 (the false-alarm floor)
+Monotonic: **True** · r = **-0.9993** · Δ at 0% injection -0.0029 (the hosts' own baseline) · recovery MAE 0.0053
 
-GATE PASSED — negative: monotonic=True, r=-0.9999, Δ span -0.3030; positive: monotonic=True, r=+1.0000, Δ span +0.0900
+**GATE PASSED: negative: monotonic=True, r=-0.9993, Δ span -0.0324; positive: monotonic=True, r=+0.9999, Δ span +0.0510**
 
-Figure: `reports/figures/contamination_curve.png`. Δ is in sentiment units and cannot be differenced against a rate, so recovery error is measured on E, which shares the rate's scale by construction.
+Figure: `reports/figures/contamination_curve.png`.
 
-### Ablation
+## Ablation
 
-| Configuration | ROC-AUC | PR-AUC | F1 | ECE | Δ span | Recovery MAE |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Full model** | 0.9815 | 0.9443 | 0.9259 | 0.0034 | +0.0757 | 0.0040 |
-| − linguistic | 0.9779 | 0.9338 | 0.9195 | 0.0038 | +0.0781 | 0.0054 |
-| − behavioural | 0.9639 | 0.8562 | 0.8395 | 0.0019 | +0.0746 | 0.0042 |
-| − temporal | 0.9754 | 0.9227 | 0.8927 | 0.0031 | +0.0751 | 0.0053 |
-| − relational | 0.9805 | 0.9361 | 0.9128 | 0.0023 | +0.0750 | 0.0026 |
-| Text only | 0.7749 | 0.5868 | 0.7136 | 0.0026 | +0.0756 | 0.0024 |
-| Hard filter instead of soft weighting | 0.9815 | 0.9443 | 0.9259 | 0.0034 | +0.0750 | 0.0047 |
+| Configuration | Features | ROC-AUC | PR-AUC | F1 | ECE | Δ span | Recovery MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Full model** | 34 | 0.9844 | 0.9286 | 0.8820 | 0.0037 | +0.0474 | 0.0064 |
+| − linguistic | 22 | 0.9859 | 0.9316 | 0.8956 | 0.0031 | +0.0473 | 0.0075 |
+| − behavioural | 25 | 0.9814 | 0.9134 | 0.8690 | 0.0037 | +0.0474 | 0.0074 |
+| − temporal | 28 | 0.9808 | 0.9081 | 0.8603 | 0.0023 | +0.0475 | 0.0075 |
+| − relational | 27 | 0.9687 | 0.8630 | 0.8214 | 0.0045 | +0.0440 | 0.0149 |
+| Text only | 0 | 0.7721 | 0.5183 | 0.5452 | 0.0061 | +0.0455 | 0.0182 |
+| Hard filter instead of soft weighting | 34 | 0.9844 | 0.9286 | 0.8820 | 0.0037 | +0.0485 | 0.0052 |
 
-Removing **behavioural** costs the most PR-AUC (0.0881 lost) — it is the load-bearing family.
-**Text only** reaches PR-AUC 0.5868 against the full model's 0.9443. That gap is what the account-level and graph-level evidence buys, and it is the argument for this project over a plain text classifier.
-Soft weighting recovers the injection rate more accurately (soft 0.0040 against hard 0.0047), which answers the §1.4 design question with evidence rather than assertion.
+Detail: `reports/tables/ablation_results.md`. Figure: `reports/figures/ablation.png`.
 
-Figure: `reports/figures/ablation.png`.
+## Cross-dataset audit: the headline
 
-### Cost
+Ranked on the common plan, the evidence every corpus supports. These Δ values are comparable; the own-capability column is not comparable across rows.
 
-Feature extraction over 49,406 reviews: **103s** total (linguistic 94s, behavioural 1s, temporal 1s, relational 7s). Perplexity is excluded — it is cached by a hash of the review text and only ever scores text it has not seen.
+| Corpus | n | Δ (common plan) | Δ (own capability) | Tier | Features |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Datafiniti Amazon Device Reviews | 10,000 | **+0.0043** | +0.0106 | moderate | 20 |
+| Flipkart Product Reviews | 10,000 | **+0.0040** | -0.0189 | low | 16 |
+| Amazon Fine Food Reviews | 10,000 | **-0.0071** | -0.0031 | high | 34 |
+| Women's E-Commerce Clothing Reviews | 10,000 | **-0.0125** | -0.0115 | low | 16 |
+
+Comparability warnings on the own-capability column:
+
+- Datafiniti Amazon Device Reviews (run-20260920-123257-254674) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active → partial (14 features absent, 0 extra).
+- Women's E-Commerce Clothing Reviews (run-20260920-123651-9eef98) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+- Flipkart Product Reviews (run-20260920-124629-cdb9df) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+
+Detail: `reports/tables/cross_dataset_audit.md`. Figure: `reports/figures/delta_by_dataset.png`.
+
+## What these numbers are not
+
+- The credibility metrics measure recovery of **injected** manipulation. The positives are known because this project created them; the negatives are real reviews only *presumed* genuine. They are not a measurement of real fraud detection.
+- Δ on a sample is a claim about that sample. Every run records its dataset, slice, sample size and seed for that reason.
+- A corpus's E is measured by an instrument trained on one reference corpus, so domain shift raises it as surely as manipulation does. The cross-dataset ranking is a flag for investigation, not a measured fraud rate.
+- Δ is comparable only between runs from the same instrument under the same feature plan. The comparison view and the audit table refuse to rank runs that are not.
+- The system reports a statistical likelihood, never a finding of fraud, and reviewer identifiers are pseudonymised throughout.

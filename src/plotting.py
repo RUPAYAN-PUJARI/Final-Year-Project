@@ -22,9 +22,11 @@ MUTED = "#6b7280"
 GRID = "#d8dce2"
 PAPER = "#fbfcfd"
 #: Reserved for credibility loss. Never use it for anything else.
-SIGNAL = "#c2410c"
+SIGNAL = "#c8322a"
+#: Caution: a caveat about the measurement rather than a finding about reviews
+#: (incomparable columns, missing evidence). The UI's ``--color-alert``.
+ALERT = "#8a5a06"
 TRUST = "#0f6b8c"
-ACCENT = "#8b93a1"
 
 RC = {
     "figure.facecolor": PAPER,

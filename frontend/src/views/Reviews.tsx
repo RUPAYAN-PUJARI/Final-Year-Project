@@ -12,14 +12,15 @@ import {
   Skeleton,
   WeightBadge,
 } from '../components/primitives'
-import { BAND_LABEL, count, fixed, shortDate, signed } from '../lib/format'
+import { fixed, shortDate, signed } from '../lib/format'
 
-type SortKey = 'timestamp' | 'w' | 'rating' | 's' | 'helpful_votes'
+type SortKey = 'timestamp' | 'w' | 'rating' | 's' | 'contribution'
 
 const COLUMNS: { key: SortKey; label: string; align: 'left' | 'right'; width?: string }[] = [
   { key: 'timestamp', label: 'Date', align: 'left', width: 'w-24' },
   { key: 'rating', label: 'Rating', align: 'right', width: 'w-16' },
   { key: 's', label: 'Sentiment', align: 'right', width: 'w-20' },
+  { key: 'contribution', label: 'Share of Δ', align: 'right', width: 'w-24' },
   { key: 'w', label: 'Credibility', align: 'right', width: 'w-24' },
 ]
 
@@ -28,7 +29,7 @@ const COLUMNS: { key: SortKey; label: string; align: 'left' | 'right'; width?: s
  * expandable explanation. Every down-weighting arrives with its reason
  * attached; a score with no account of itself is an oracle, not an audit.
  */
-export function Reviews({ productId }: { productId: string }) {
+export function Reviews({ runId }: { runId: string }) {
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState<SortKey>('w')
   const [descending, setDescending] = useState(false)
@@ -37,14 +38,14 @@ export function Reviews({ productId }: { productId: string }) {
 
   const { data, loading, error, reload } = useAsync(
     () =>
-      api.reviews(productId, {
+      api.reviews(runId, {
         page,
-        page_size: 25,
+        size: 25,
         sort,
-        descending,
-        max_weight: onlyDoubtful ? 0.5 : null,
+        order: descending ? 'desc' : 'asc',
+        maxWeight: onlyDoubtful ? 0.5 : null,
       }),
-    [productId, page, sort, descending, onlyDoubtful],
+    [runId, page, sort, descending, onlyDoubtful],
   )
 
   const toggleSort = (key: SortKey) => {
@@ -79,8 +80,8 @@ export function Reviews({ productId }: { productId: string }) {
           title={onlyDoubtful ? 'Nothing below the threshold' : 'No reviews'}
           body={
             onlyDoubtful
-              ? 'Every review for this product scored above 0.5. Clear the filter to see the full set.'
-              : 'This product has no reviews in the scored corpus.'
+              ? 'Every review in this sample scored above 0.5. Clear the filter to see the full set.'
+              : 'This run scored no reviews.'
           }
           action={
             onlyDoubtful ? (
@@ -121,6 +122,7 @@ export function Reviews({ productId }: { productId: string }) {
                   <ReviewRow
                     key={review.review_id}
                     review={review}
+                    runId={runId}
                     expanded={expanded === review.review_id}
                     onToggle={() =>
                       setExpanded((current) =>
@@ -150,10 +152,12 @@ export function Reviews({ productId }: { productId: string }) {
 
 function ReviewRow({
   review,
+  runId,
   expanded,
   onToggle,
 }: {
   review: ReviewItem
+  runId: string
   expanded: boolean
   onToggle: () => void
 }) {
@@ -194,14 +198,17 @@ function ReviewRow({
         <td className="num px-3 py-2.5 align-top text-muted">{shortDate(review.timestamp)}</td>
         <td className="num px-3 py-2.5 align-top text-right">{fixed(review.rating, 1)}</td>
         <td className="num px-3 py-2.5 align-top text-right">{signed(review.s, 2)}</td>
+        <td className="num px-3 py-2.5 align-top text-right text-muted" title="This review's exact share of Δ">
+          {signed(review.contribution, 5)}
+        </td>
         <td className="px-3 py-2.5 align-top text-right">
           <WeightBadge band={review.band} weight={review.w} />
         </td>
       </tr>
       {expanded && (
         <tr className="border-b border-rule-soft bg-raised">
-          <td colSpan={5} className="px-4 py-3">
-            <ExplanationPanel reviewId={review.review_id} review={review} />
+          <td colSpan={6} className="px-4 py-3">
+            <ExplanationPanel runId={runId} reviewId={review.review_id} review={review} />
           </td>
         </tr>
       )}
@@ -209,8 +216,8 @@ function ReviewRow({
   )
 }
 
-function ExplanationPanel({ reviewId, review }: { reviewId: string; review: ReviewItem }) {
-  const { data, loading, error, reload } = useAsync(() => api.explanation(reviewId), [reviewId])
+function ExplanationPanel({ runId, reviewId, review }: { runId: string; reviewId: string; review: ReviewItem }) {
+  const { data, loading, error, reload } = useAsync(() => api.explanation(runId, reviewId), [runId, reviewId])
 
   if (loading) {
     return (
@@ -325,12 +332,4 @@ function ContributionBars({
       })}
     </ul>
   )
-}
-
-export function bandLabel(band: string): string {
-  return BAND_LABEL[band] ?? band
-}
-
-export function reviewCountLabel(n: number): string {
-  return `${count(n)} reviews`
 }

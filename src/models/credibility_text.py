@@ -24,9 +24,9 @@ from typing import Sequence
 
 import numpy as np
 import pandas as pd
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.pipeline import Pipeline
+
+from src.models.text_linear import tfidf_logistic
 
 from src.config import Config
 from src.logging_conf import get_logger
@@ -38,48 +38,6 @@ def texts_from(df: pd.DataFrame) -> list[str]:
     title = df["title"].astype("string").fillna("")
     body = df["body"].astype("string").fillna("")
     return (title + ". " + body).str.strip(". ").tolist()
-
-
-def _build_linear(seed: int) -> Pipeline:
-    return Pipeline(
-        [
-            (
-                "features",
-                FeatureUnion(
-                    [
-                        (
-                            "word",
-                            TfidfVectorizer(
-                                analyzer="word",
-                                ngram_range=(1, 2),
-                                min_df=2,
-                                max_features=150_000,
-                                sublinear_tf=True,
-                                strip_accents="unicode",
-                            ),
-                        ),
-                        (
-                            "char",
-                            TfidfVectorizer(
-                                analyzer="char_wb",
-                                ngram_range=(3, 5),
-                                min_df=3,
-                                max_features=150_000,
-                                sublinear_tf=True,
-                                lowercase=False,
-                            ),
-                        ),
-                    ]
-                ),
-            ),
-            (
-                "clf",
-                LogisticRegression(
-                    C=2.0, max_iter=2000, class_weight="balanced", random_state=seed, n_jobs=-1
-                ),
-            ),
-        ]
-    )
 
 
 class TextCredibilityModel:
@@ -105,7 +63,7 @@ class TextCredibilityModel:
             raise ValueError("text branch needs both classes present in the training split")
 
         if self.backend == "linear":
-            self._pipeline = _build_linear(self.cfg.seed)
+            self._pipeline = tfidf_logistic(max_features=150_000, C=2.0, seed=self.cfg.seed)
             self._pipeline.fit(list(texts), y)
         elif self.backend == "transformer":
             self._fit_transformer(list(texts), y, validation)

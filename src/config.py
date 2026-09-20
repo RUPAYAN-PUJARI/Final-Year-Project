@@ -38,7 +38,9 @@ def _abs(p: str | Path) -> Path:
 
 class Paths(BaseModel):
     raw: Path
-    interim: Path
+    cache: Path
+    uploads: Path
+    runs: Path
     processed: Path
     external: Path
     models: Path
@@ -61,7 +63,9 @@ class Paths(BaseModel):
         """Create every configured directory. Idempotent."""
         for p in (
             self.raw,
-            self.interim,
+            self.cache,
+            self.uploads,
+            self.runs,
             self.processed,
             self.external,
             self.models,
@@ -72,24 +76,35 @@ class Paths(BaseModel):
             p.mkdir(parents=True, exist_ok=True)
 
 
+class DatasetsConfig(BaseModel):
+    sample_sizes: list[int] = [10000, 50000]
+    stream_pool_rows: int = 200000
+
+
 class DataConfig(BaseModel):
-    categories: list[str]
-    max_reviews: int
     min_body_tokens: int = 3
-    default_source: str = "synthetic"
 
 
-class SyntheticConfig(BaseModel):
-    target_reviews: int = 50000
-    n_products: int = 60
-    n_organic_reviewers: int = 14000
-    fraud_ring_count: int = 18
-    fraud_ring_size: tuple[int, int] = (8, 30)
-    fraud_reviews_per_member: tuple[int, int] = (3, 10)
-    singleton_shill_rate: float = 0.02
-    aged_account_rate: float = 0.60
-    start_date: str = "2023-01-01"
-    end_date: str = "2026-06-30"
+class InstrumentConfig(BaseModel):
+    reference_dataset: str = "amazon_fine_food"
+    reference_slice: str = "all"
+    reference_sample: int = 50000
+    injection_rate: float = 0.08
+
+
+class InjectionConfig(BaseModel):
+    ring_share: float = 0.5
+    shill_share: float = 0.25
+    hired_share: float = 0.25
+    ring_size: tuple[int, int] = (5, 20)
+    ring_reviews_per_member: tuple[int, int] = (2, 5)
+    ring_targets: tuple[int, int] = (3, 5)
+    campaign_days: tuple[int, int] = (2, 10)
+    machine_text_share: float = 0.6
+    near_duplicate_share: float = 0.5
+    negative_campaign_share: float = 0.2
+    min_target_reviews: int = 5
+    text_categories: list[str] | None = None
 
 
 class SplitConfig(BaseModel):
@@ -119,7 +134,6 @@ class ModelConfig(BaseModel):
     sentiment_base: str
     credibility_text_base: str
     perplexity_model: str
-    perplexity_fallback: str = "gpt2"
     embedding_model: str
     sentiment_backend: str = "linear"
     credibility_text_backend: str = "linear"
@@ -127,8 +141,8 @@ class ModelConfig(BaseModel):
 
 class FeatureRuntimeConfig(BaseModel):
     use_perplexity: bool = True
-    perplexity_batch_size: int = 32
-    perplexity_max_tokens: int = 256
+    perplexity_batch_size: int = 16
+    perplexity_max_tokens: int = 128
     embedding_batch_size: int = 256
 
 
@@ -171,27 +185,44 @@ class ContaminationConfig(BaseModel):
 class ApiConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8000
-    db_url: str = "sqlite:///data/processed/trustlens.db"
+    #: Empty means "a SQLite file inside `paths.runs`", which is what
+    #: `Config.db_url()` resolves. Set it to a Postgres URL to move the store.
+    db_url: str = ""
     cors_origins: list[str] = ["http://localhost:5173"]
     page_size: int = 50
     network_max_nodes: int = 400
 
-    def resolved_db_url(self) -> str:
-        """Make a relative SQLite path absolute so the API can run from anywhere."""
+    def resolved_db_url(self, runs_dir: Path) -> str:
+        """Where the run store lives.
+
+        The default is a SQLite file inside `runs_dir`, so that redirecting
+        `paths.runs` moves the whole run store with it — the run records and
+        the per-run directories they point at stay together. They used to be
+        configured separately, which meant a test could redirect every path
+        and still open, lock and write to the real database.
+
+        `TRUSTLENS_DB_URL`, then an explicit `api.db_url`, override it; that is
+        the Postgres path from BUILD_SPEC §3.
+        """
+        override = os.environ.get("TRUSTLENS_DB_URL") or self.db_url
         prefix = "sqlite:///"
-        if self.db_url.startswith(prefix):
-            raw = self.db_url[len(prefix) :]
-            path = _abs(raw)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return prefix + path.as_posix()
-        return os.environ.get("TRUSTLENS_DB_URL", self.db_url)
+        if not override:
+            path = _abs(runs_dir) / "trustlens.db"
+        elif override.startswith(prefix):
+            path = _abs(override[len(prefix) :])
+        else:
+            return override
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return prefix + path.as_posix()
 
 
 class Config(BaseModel):
     seed: int
     paths: Paths
-    data: DataConfig
-    synthetic: SyntheticConfig = Field(default_factory=SyntheticConfig)
+    datasets: DatasetsConfig = Field(default_factory=DatasetsConfig)
+    data: DataConfig = Field(default_factory=DataConfig)
+    instrument: InstrumentConfig = Field(default_factory=InstrumentConfig)
+    injection: InjectionConfig = Field(default_factory=InjectionConfig)
     splits: SplitConfig
     models: ModelConfig
     features: FeatureRuntimeConfig = Field(default_factory=FeatureRuntimeConfig)
@@ -203,7 +234,12 @@ class Config(BaseModel):
 
 
 class FeatureFamilies(BaseModel):
-    """`config/features.yaml` — drives the ablation study (BUILD_SPEC §8.2)."""
+    """`config/features.yaml`: which families a run may use.
+
+    The ablation study (BUILD_SPEC §8.2) does not edit this file; it builds a
+    feature plan per configuration instead, so a sweep never mutates global
+    state that another process might read mid-run.
+    """
 
     linguistic: bool = True
     behavioural: bool = True
@@ -250,10 +286,3 @@ def get_feature_families(path: str | Path | None = None) -> FeatureFamilies:
     resolved = Path(path) if path else Path(os.environ.get("TRUSTLENS_FEATURES", DEFAULT_FEATURES_PATH))
     raw = _read_yaml(_abs(resolved))
     return FeatureFamilies.model_validate(raw.get("families", {}))
-
-
-def write_feature_families(families: FeatureFamilies, path: str | Path | None = None) -> None:
-    """Persist feature toggles. Used by the ablation driver, not by the pipeline."""
-    resolved = _abs(Path(path) if path else DEFAULT_FEATURES_PATH)
-    with resolved.open("w", encoding="utf-8") as fh:
-        yaml.safe_dump({"families": families.model_dump()}, fh, sort_keys=False)

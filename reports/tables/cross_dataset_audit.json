@@ -1,0 +1,532 @@
+{
+  "table": [
+    {
+      "dataset": "Datafiniti Amazon Device Reviews",
+      "n": 10000,
+      "tier": "moderate",
+      "families": "lin:acti beh:part tem:part rel:part",
+      "delta_own": 0.010553284457964107,
+      "delta_own_ci": [
+        0.006233285725076984,
+        0.014883861365979618
+      ],
+      "exposure_own": 0.37805697085751955,
+      "plan_own": "fs-d47a0c6e50",
+      "features_own": 20,
+      "delta_common": 0.004263953379849972,
+      "delta_common_ci": [
+        0.0021383866390384644,
+        0.006439208794216228
+      ],
+      "exposure_common": 0.21837226355758266,
+      "run_own": "run-20260920-123257-254674",
+      "run_common": "run-20260920-123631-aa432f",
+      "licence": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "dataset": "Flipkart Product Reviews",
+      "n": 10000,
+      "tier": "low",
+      "families": "lin:acti beh:unav tem:part rel:part",
+      "delta_own": -0.018885573217384766,
+      "delta_own_ci": [
+        -0.02844063556350016,
+        -0.009464099122230193
+      ],
+      "exposure_own": 0.4437015341869479,
+      "plan_own": "fs-d39231d826",
+      "features_own": 16,
+      "delta_common": 0.003950133723811533,
+      "delta_common_ci": [
+        -0.0015926258670702158,
+        0.010017068835249323
+      ],
+      "exposure_common": 0.3539997800931833,
+      "run_own": "run-20260920-124629-cdb9df",
+      "run_common": "run-20260920-124838-9824c2",
+      "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)"
+    },
+    {
+      "dataset": "Amazon Fine Food Reviews",
+      "n": 10000,
+      "tier": "high",
+      "families": "lin:acti beh:part tem:part rel:acti",
+      "delta_own": -0.003124449143114938,
+      "delta_own_ci": [
+        -0.004246990040077417,
+        -0.0021153551897315883
+      ],
+      "exposure_own": 0.020252492615205592,
+      "plan_own": "fs-33165bc8c3",
+      "features_own": 34,
+      "delta_common": -0.0070791751382170975,
+      "delta_common_ci": [
+        -0.00811760975755815,
+        -0.006053880803371728
+      ],
+      "exposure_common": 0.04260866790481438,
+      "run_own": "run-20260920-123102-093276",
+      "run_common": "run-20260920-123204-6bfb28",
+      "licence": "CC0-1.0"
+    },
+    {
+      "dataset": "Women's E-Commerce Clothing Reviews",
+      "n": 10000,
+      "tier": "low",
+      "families": "lin:acti beh:unav tem:part rel:part",
+      "delta_own": -0.011509572285543501,
+      "delta_own_ci": [
+        -0.013449081088462794,
+        -0.009574903977953414
+      ],
+      "exposure_own": 0.062170156673551046,
+      "plan_own": "fs-d39231d826",
+      "features_own": 16,
+      "delta_common": -0.012514164115732362,
+      "delta_common_ci": [
+        -0.014118245613233639,
+        -0.010844506804489479
+      ],
+      "exposure_common": 0.08326287426399438,
+      "run_own": "run-20260920-123651-9eef98",
+      "run_common": "run-20260920-124552-049b7b",
+      "licence": "CC0-1.0"
+    }
+  ],
+  "own_capability": {
+    "reference_run": "run-20260920-123102-093276",
+    "comparable": false,
+    "warnings": [
+      "Datafiniti Amazon Device Reviews (run-20260920-123257-254674) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active \u2192 partial (14 features absent, 0 extra).",
+      "Women's E-Commerce Clothing Reviews (run-20260920-123651-9eef98) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra).",
+      "Flipkart Product Reviews (run-20260920-124629-cdb9df) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
+    ],
+    "notices": [],
+    "headline": "These runs were measured with different evidence. Their \u0394 values are shown, but must not be ranked against each other.",
+    "runs": [
+      {
+        "run_id": "run-20260920-123102-093276",
+        "dataset": "Amazon Fine Food Reviews",
+        "slice": "All products",
+        "licence": "CC0-1.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 343783,
+        "naive": 0.5705937277132387,
+        "trust_weighted": 0.5737181768563536,
+        "delta": -0.003124449143114938,
+        "delta_ci": [
+          -0.004246990040077417,
+          -0.0021153551897315883
+        ],
+        "exposure": 0.020252492615205592,
+        "low_credibility_share": 0.0083,
+        "tier": {
+          "level": "high",
+          "reason": "Account-level, graph and timeline evidence are all available."
+        },
+        "plan_id": "fs-33165bc8c3",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch",
+          "beh_reviewer_review_count",
+          "beh_reviewer_max_per_day",
+          "beh_is_singleton",
+          "beh_reviewer_five_star_ratio",
+          "beh_reviewer_rating_std",
+          "beh_reviewer_avg_length",
+          "beh_days_after_first_review",
+          "beh_self_duplicate_ratio",
+          "beh_helpful_votes_norm",
+          "tmp_arrival_zscore",
+          "tmp_in_burst",
+          "tmp_rating_entropy",
+          "tmp_bimodality",
+          "tmp_reviewer_min_iat",
+          "tmp_dow",
+          "rel_max_cosine",
+          "rel_dup_cluster_size",
+          "rel_coreview_group_size",
+          "rel_reviewer_jaccard_max",
+          "rel_reviewer_degree",
+          "rel_product_degree",
+          "rel_clustering_coef"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "partial",
+          "temporal": "partial",
+          "relational": "active"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": true,
+        "issues": []
+      },
+      {
+        "run_id": "run-20260920-123257-254674",
+        "dataset": "Datafiniti Amazon Device Reviews",
+        "slice": "All devices",
+        "licence": "CC-BY-NC-SA-4.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 58536,
+        "naive": 0.8352317286014959,
+        "trust_weighted": 0.8246784441435318,
+        "delta": 0.010553284457964107,
+        "delta_ci": [
+          0.006233285725076984,
+          0.014883861365979618
+        ],
+        "exposure": 0.37805697085751955,
+        "low_credibility_share": 0.3594,
+        "tier": {
+          "level": "moderate",
+          "reason": "No reviewer identity: account-level and co-review evidence, the two strongest signal families, cannot be computed. \u0394 rests on text and product timelines."
+        },
+        "plan_id": "fs-d47a0c6e50",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch",
+          "beh_days_after_first_review",
+          "tmp_arrival_zscore",
+          "tmp_in_burst",
+          "tmp_rating_entropy",
+          "tmp_bimodality",
+          "tmp_dow",
+          "rel_max_cosine",
+          "rel_dup_cluster_size"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "partial",
+          "temporal": "partial",
+          "relational": "partial"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": false,
+        "issues": [
+          "Different evidence: relational active \u2192 partial (14 features absent, 0 extra)."
+        ]
+      },
+      {
+        "run_id": "run-20260920-123651-9eef98",
+        "dataset": "Women's E-Commerce Clothing Reviews",
+        "slice": "All departments",
+        "licence": "CC0-1.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 22620,
+        "naive": 0.48911807126004825,
+        "trust_weighted": 0.5006276435455917,
+        "delta": -0.011509572285543501,
+        "delta_ci": [
+          -0.013449081088462794,
+          -0.009574903977953414
+        ],
+        "exposure": 0.062170156673551046,
+        "low_credibility_share": 0.0276,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-d39231d826",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch",
+          "tmp_rating_entropy",
+          "tmp_bimodality",
+          "rel_max_cosine",
+          "rel_dup_cluster_size"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "unavailable",
+          "temporal": "partial",
+          "relational": "partial"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": false,
+        "issues": [
+          "Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
+        ]
+      },
+      {
+        "run_id": "run-20260920-124629-cdb9df",
+        "dataset": "Flipkart Product Reviews",
+        "slice": "All products",
+        "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 111796,
+        "naive": 0.35776211440955924,
+        "trust_weighted": 0.376647687626944,
+        "delta": -0.018885573217384766,
+        "delta_ci": [
+          -0.02844063556350016,
+          -0.009464099122230193
+        ],
+        "exposure": 0.4437015341869479,
+        "low_credibility_share": 0.4414,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-d39231d826",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch",
+          "tmp_rating_entropy",
+          "tmp_bimodality",
+          "rel_max_cosine",
+          "rel_dup_cluster_size"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "unavailable",
+          "temporal": "partial",
+          "relational": "partial"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": false,
+        "issues": [
+          "Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
+        ]
+      }
+    ]
+  },
+  "common_plan": {
+    "reference_run": "run-20260920-123204-6bfb28",
+    "comparable": true,
+    "warnings": [],
+    "notices": [],
+    "headline": "All selected runs share one instrument and one feature plan; their \u0394 values measure the same thing and can be ranked.",
+    "runs": [
+      {
+        "run_id": "run-20260920-123204-6bfb28",
+        "dataset": "Amazon Fine Food Reviews",
+        "slice": "All products",
+        "licence": "CC0-1.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 343783,
+        "naive": 0.5705937277132387,
+        "trust_weighted": 0.5776729028514558,
+        "delta": -0.0070791751382170975,
+        "delta_ci": [
+          -0.00811760975755815,
+          -0.006053880803371728
+        ],
+        "exposure": 0.04260866790481438,
+        "low_credibility_share": 0.0052,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-3c96d62bc4",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "disabled",
+          "temporal": "disabled",
+          "relational": "disabled"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": true,
+        "issues": []
+      },
+      {
+        "run_id": "run-20260920-123631-aa432f",
+        "dataset": "Datafiniti Amazon Device Reviews",
+        "slice": "All devices",
+        "licence": "CC-BY-NC-SA-4.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 58536,
+        "naive": 0.8352317286014959,
+        "trust_weighted": 0.8309677752216459,
+        "delta": 0.004263953379849972,
+        "delta_ci": [
+          0.0021383866390384644,
+          0.006439208794216228
+        ],
+        "exposure": 0.21837226355758266,
+        "low_credibility_share": 0.1369,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-3c96d62bc4",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "disabled",
+          "temporal": "disabled",
+          "relational": "disabled"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": true,
+        "issues": []
+      },
+      {
+        "run_id": "run-20260920-124552-049b7b",
+        "dataset": "Women's E-Commerce Clothing Reviews",
+        "slice": "All departments",
+        "licence": "CC0-1.0",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 22620,
+        "naive": 0.48911807126004825,
+        "trust_weighted": 0.5016322353757806,
+        "delta": -0.012514164115732362,
+        "delta_ci": [
+          -0.014118245613233639,
+          -0.010844506804489479
+        ],
+        "exposure": 0.08326287426399438,
+        "low_credibility_share": 0.0172,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-3c96d62bc4",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "disabled",
+          "temporal": "disabled",
+          "relational": "disabled"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": true,
+        "issues": []
+      },
+      {
+        "run_id": "run-20260920-124838-9824c2",
+        "dataset": "Flipkart Product Reviews",
+        "slice": "All products",
+        "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)",
+        "n": 10000,
+        "sample_size_requested": 10000,
+        "pool_rows": 111796,
+        "naive": 0.35776211440955924,
+        "trust_weighted": 0.3538119806857477,
+        "delta": 0.003950133723811533,
+        "delta_ci": [
+          -0.0015926258670702158,
+          0.010017068835249323
+        ],
+        "exposure": 0.3539997800931833,
+        "low_credibility_share": 0.2096,
+        "tier": {
+          "level": "low",
+          "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
+        },
+        "plan_id": "fs-3c96d62bc4",
+        "active": [
+          "ling_perplexity",
+          "ling_burstiness",
+          "ling_specificity",
+          "ling_superlative_density",
+          "ling_first_person_ratio",
+          "ling_type_token_ratio",
+          "ling_length_tokens",
+          "ling_avg_sentence_len",
+          "ling_exclamation_ratio",
+          "ling_caps_ratio",
+          "ling_readability",
+          "ling_rating_text_mismatch"
+        ],
+        "families": {
+          "linguistic": "active",
+          "behavioural": "disabled",
+          "temporal": "disabled",
+          "relational": "disabled"
+        },
+        "instrument_id": "inst-20260920-3f9407e3",
+        "comparable": true,
+        "issues": []
+      }
+    ]
+  },
+  "instrument": "inst-20260920-3f9407e3",
+  "sample_size": 10000
+}

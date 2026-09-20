@@ -1,0 +1,234 @@
+# The dataset catalogue (SPEC_v3 §3). Drives the picker.
+#
+# Every entry needs a licence AND `licence_source`, the place that licence was
+# read from. Without both the entry is withheld from the picker (§3.2). Each
+# capability flag was checked against loaded rows with
+# `python -m src.cli datasets check <id>`, which fails when the data and the
+# declaration disagree.
+
+datasets:
+  - id: amazon_reviews_2023
+    display_name: Amazon Reviews 2023
+    adapter: hf_amazon_2023:AmazonReviews2023
+    source: huggingface
+    # No licence is published for the review data. The HuggingFace card has no
+    # licence field, the project site states none, and the MIT licence on
+    # github.com/hyp1231/AmazonReviews2023 covers the processing scripts, not
+    # the data. Until the authors state terms this entry stays withheld.
+    licence: unknown
+    licence_source: ""
+    citation: >-
+      Y. Hou, J. Li, Z. He, A. Yan, X. Chen and J. McAuley. Bridging Language and
+      Items for Retrieval and Recommendation. arXiv:2403.03952, 2024.
+    homepage: https://amazon-reviews-2023.github.io/
+    description: >-
+      571M reviews across 33 product categories, 1996-2023. The only public
+      e-commerce corpus found with a stable reviewer id, second-resolution
+      timestamps, a verified-purchase flag and helpful votes together.
+    notes:
+      - >-
+        Streamed from the HuggingFace Hub. A slice is sampled from the first
+        `datasets.stream_pool_rows` reviews of its category file, not from the
+        whole category.
+    capabilities:
+      has_reviewer_id: true
+      has_timestamp: true
+      timestamp_resolution: second
+      has_verified_flag: true
+      has_weak_labels: false
+      has_product_id: true
+      has_helpful_votes: true
+      has_category: true
+      rating_scale: "1-5"
+      approx_size: 571540000
+    slices:
+      - {id: All_Beauty, label: All Beauty, approx_size: 701500}
+      - {id: Amazon_Fashion, label: Amazon Fashion, approx_size: 2500000}
+      - {id: Appliances, label: Appliances, approx_size: 2100000}
+      - {id: Arts_Crafts_and_Sewing, label: "Arts, Crafts & Sewing", approx_size: 9000000}
+      - {id: Automotive, label: Automotive, approx_size: 20000000}
+      - {id: Baby_Products, label: Baby Products, approx_size: 6000000}
+      - {id: Beauty_and_Personal_Care, label: Beauty & Personal Care, approx_size: 23900000}
+      - {id: Books, label: Books, approx_size: 29500000}
+      - {id: CDs_and_Vinyl, label: CDs & Vinyl, approx_size: 4800000}
+      - {id: Cell_Phones_and_Accessories, label: Cell Phones & Accessories, approx_size: 20800000}
+      - {id: Clothing_Shoes_and_Jewelry, label: "Clothing, Shoes & Jewelry", approx_size: 66000000}
+      - {id: Digital_Music, label: Digital Music, approx_size: 130400}
+      - {id: Electronics, label: Electronics, approx_size: 43900000}
+      - {id: Gift_Cards, label: Gift Cards, approx_size: 152400}
+      - {id: Grocery_and_Gourmet_Food, label: Grocery & Gourmet Food, approx_size: 14300000}
+      - {id: Handmade_Products, label: Handmade Products, approx_size: 664200}
+      - {id: Health_and_Household, label: Health & Household, approx_size: 25600000}
+      - {id: Health_and_Personal_Care, label: Health & Personal Care, approx_size: 494100}
+      - {id: Home_and_Kitchen, label: Home & Kitchen, approx_size: 67400000}
+      - {id: Industrial_and_Scientific, label: Industrial & Scientific, approx_size: 5200000}
+      - {id: Kindle_Store, label: Kindle Store, approx_size: 25600000}
+      - {id: Magazine_Subscriptions, label: Magazine Subscriptions, approx_size: 71500}
+      - {id: Movies_and_TV, label: Movies & TV, approx_size: 17300000}
+      - {id: Musical_Instruments, label: Musical Instruments, approx_size: 3000000}
+      - {id: Office_Products, label: Office Products, approx_size: 12800000}
+      - {id: Patio_Lawn_and_Garden, label: "Patio, Lawn & Garden", approx_size: 16500000}
+      - {id: Pet_Supplies, label: Pet Supplies, approx_size: 16800000}
+      - {id: Software, label: Software, approx_size: 4900000}
+      - {id: Sports_and_Outdoors, label: Sports & Outdoors, approx_size: 19600000}
+      - {id: Subscription_Boxes, label: Subscription Boxes, approx_size: 16200}
+      - {id: Tools_and_Home_Improvement, label: Tools & Home Improvement, approx_size: 27000000}
+      - {id: Toys_and_Games, label: Toys & Games, approx_size: 16300000}
+      - {id: Video_Games, label: Video Games, approx_size: 4600000}
+
+  - id: amazon_fine_food
+    display_name: Amazon Fine Food Reviews
+    adapter: kaggle_csv:AmazonFineFood
+    source: kaggle
+    licence: CC0-1.0
+    licence_source: >-
+      Kaggle API metadata for snap/amazon-fine-food-reviews, published by the
+      Stanford Network Analysis Project (licenseName "CC0: Public Domain"),
+      checked 2026-09-19
+    citation: >-
+      J. McAuley and J. Leskovec. From Amateurs to Connoisseurs: Modeling the
+      Evolution of User Expertise through Online Reviews. WWW, 2013.
+    homepage: https://snap.stanford.edu/data/web-FineFoods.html
+    description: >-
+      568K reviews of gourmet food and pet food on Amazon, 1999-2012, with a
+      reviewer id on every review. The instrument's reference corpus: the only
+      licensed corpus here with reviewer identity.
+    notes:
+      - >-
+        About 30% of the export repeats one review under each product variant it
+        was listed on. The copies are collapsed and counted in the load report.
+      - >-
+        Timestamps are day-resolution, so hour-of-day is not computed, and there
+        is no verified-purchase flag.
+      - >-
+        Products in the instrument's training sample are excluded from audits of
+        this corpus, so no review is scored by a model that trained on it.
+    options:
+      kaggle: snap/amazon-fine-food-reviews
+    capabilities:
+      has_reviewer_id: true
+      has_timestamp: true
+      timestamp_resolution: day
+      has_verified_flag: false
+      has_weak_labels: false
+      has_product_id: true
+      has_helpful_votes: true
+      has_category: false
+      rating_scale: "1-5"
+      approx_size: 568454
+    slices:
+      - {id: all, label: All products, approx_size: 393843}
+
+  - id: datafiniti_amazon_devices
+    display_name: Datafiniti Amazon Device Reviews
+    adapter: kaggle_csv:DatafinitiAmazon
+    source: kaggle
+    licence: CC-BY-NC-SA-4.0
+    licence_source: >-
+      Kaggle API metadata for datafiniti/consumer-reviews-of-amazon-products
+      (licenseName "CC BY-NC-SA 4.0"), checked 2026-09-19
+    citation: >-
+      Datafiniti. Consumer Reviews of Amazon Products. Kaggle, 2019.
+      https://www.kaggle.com/datasets/datafiniti/consumer-reviews-of-amazon-products
+    homepage: https://www.kaggle.com/datasets/datafiniti/consumer-reviews-of-amazon-products
+    description: >-
+      Reviews of Amazon's own devices (Kindle, Echo, Fire TV) from 2014-2019.
+      Has dated product timelines but no usable reviewer id.
+    notes:
+      - >-
+        The reviewer field is a display name ("Mike" appears 138 times), not an
+        account id, so it is not treated as one: account-level and co-review
+        evidence is unavailable.
+      - >-
+        Non-commercial terms (BY-NC-SA). Attribute Datafiniti in any report.
+    options:
+      kaggle: datafiniti/consumer-reviews-of-amazon-products
+    capabilities:
+      has_reviewer_id: false
+      has_timestamp: true
+      timestamp_resolution: day
+      has_verified_flag: false
+      has_weak_labels: false
+      has_product_id: true
+      has_helpful_votes: false
+      has_category: false
+      rating_scale: "1-5"
+      approx_size: 67992
+    slices:
+      - {id: all, label: All devices, approx_size: 58536}
+
+  - id: womens_clothing
+    display_name: Women's E-Commerce Clothing Reviews
+    adapter: kaggle_csv:WomensClothing
+    source: kaggle
+    licence: CC0-1.0
+    licence_source: >-
+      Kaggle API metadata for nicapotato/womens-ecommerce-clothing-reviews
+      (licenseName "CC0: Public Domain"), checked 2026-09-19
+    citation: >-
+      nicapotato. Women's E-Commerce Clothing Reviews. Kaggle, 2018.
+      https://www.kaggle.com/datasets/nicapotato/womens-ecommerce-clothing-reviews
+    homepage: https://www.kaggle.com/datasets/nicapotato/womens-ecommerce-clothing-reviews
+    description: >-
+      23K anonymised reviews from a women's clothing retailer. A classic
+      sentiment benchmark with no reviewer id and no dates: the deliberate
+      reduced-capability entry.
+    notes:
+      - >-
+        Text evidence and per-product rating shape only. The confidence tier is
+        low by construction; campaigns written in plausible prose are invisible
+        to it.
+    options:
+      kaggle: nicapotato/womens-ecommerce-clothing-reviews
+    capabilities:
+      has_reviewer_id: false
+      has_timestamp: false
+      has_verified_flag: false
+      has_weak_labels: false
+      has_product_id: true
+      has_helpful_votes: true
+      has_category: true
+      rating_scale: "1-5"
+      approx_size: 23486
+    slices:
+      - {id: all, label: All departments, approx_size: 22620}
+      - {id: Tops, label: Tops, approx_size: 10468}
+      - {id: Dresses, label: Dresses, approx_size: 6319}
+      - {id: Bottoms, label: Bottoms, approx_size: 3799}
+      - {id: Intimate, label: Intimate, approx_size: 1735}
+      - {id: Jackets, label: Jackets, approx_size: 1032}
+
+  - id: flipkart_reviews
+    display_name: Flipkart Product Reviews
+    adapter: kaggle_csv:FlipkartReviews
+    source: kaggle
+    licence: ODbL-1.0 (database), DbCL-1.0 (contents)
+    licence_source: >-
+      Kaggle API metadata for niraliivaghani/flipkart-product-customer-reviews-dataset
+      (licenseName "Database: Open Database, Contents: Database Contents"),
+      checked 2026-09-19
+    citation: >-
+      N. Vaghani. Flipkart Product reviews with sentiment Dataset. Kaggle, 2023.
+      https://www.kaggle.com/datasets/niraliivaghani/flipkart-product-customer-reviews-dataset
+    homepage: https://www.kaggle.com/datasets/niraliivaghani/flipkart-product-customer-reviews-dataset
+    description: >-
+      205K reviews of 958 products on Flipkart, India's largest marketplace.
+      Rating, text and product only: no reviewer id, no dates.
+    notes:
+      - >-
+        Most reviews are a few words long, and bodies under three tokens are
+        dropped, so the analysable corpus is much smaller than the export.
+    options:
+      kaggle: niraliivaghani/flipkart-product-customer-reviews-dataset
+    capabilities:
+      has_reviewer_id: false
+      has_timestamp: false
+      has_verified_flag: false
+      has_weak_labels: false
+      has_product_id: true
+      has_helpful_votes: false
+      has_category: false
+      rating_scale: "1-5"
+      approx_size: 205052
+    slices:
+      - {id: all, label: All products, approx_size: 111796}

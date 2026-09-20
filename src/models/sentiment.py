@@ -31,12 +31,11 @@ from typing import Sequence
 
 import numpy as np
 import pandas as pd
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, f1_score
-from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.pipeline import Pipeline
 
-from src import artifacts
+from src.models.text_linear import tfidf_logistic
+
 from src.config import Config
 from src.logging_conf import get_logger, timed
 
@@ -77,52 +76,6 @@ def _texts(df: pd.DataFrame) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _build_linear() -> Pipeline:
-    return Pipeline(
-        [
-            (
-                "features",
-                FeatureUnion(
-                    [
-                        (
-                            "word",
-                            TfidfVectorizer(
-                                analyzer="word",
-                                ngram_range=(1, 2),
-                                min_df=2,
-                                max_features=200_000,
-                                sublinear_tf=True,
-                                strip_accents="unicode",
-                                lowercase=True,
-                            ),
-                        ),
-                        (
-                            "char",
-                            TfidfVectorizer(
-                                analyzer="char_wb",
-                                ngram_range=(3, 5),
-                                min_df=3,
-                                max_features=200_000,
-                                sublinear_tf=True,
-                                lowercase=False,
-                            ),
-                        ),
-                    ]
-                ),
-            ),
-            (
-                "clf",
-                LogisticRegression(
-                    C=4.0,
-                    max_iter=2000,
-                    class_weight="balanced",
-                    n_jobs=-1,
-                ),
-            ),
-        ]
-    )
-
-
 class SentimentModel:
     """Backend-agnostic wrapper. `predict_proba` always returns (n, 3)."""
 
@@ -137,7 +90,7 @@ class SentimentModel:
 
     def fit(self, texts: Sequence[str], y: np.ndarray, *, seed: int = 42) -> "SentimentModel":
         if self.backend == "linear":
-            self._pipeline = _build_linear()
+            self._pipeline = tfidf_logistic(max_features=200_000, C=4.0)
             self._pipeline.set_params(clf__random_state=seed)
             self._pipeline.fit(list(texts), y)
         elif self.backend == "transformer":
@@ -245,39 +198,24 @@ class SentimentModel:
 
 
 # ---------------------------------------------------------------------------
-# Pipeline entry points
+# Entry points used by the instrument
 # ---------------------------------------------------------------------------
 
 
-def load_corpus(cfg: Config) -> pd.DataFrame:
-    path = artifacts.corpus(cfg)
-    if not path.exists():
-        raise FileNotFoundError(f"No split corpus at {path}. Run `python -m src.cli split` first.")
-    return pd.read_parquet(path)
-
-
-def train(cfg: Config, backend: str | None = None) -> dict:
-    """Fit on train, report on test, persist the model."""
-    df = load_corpus(cfg)
+def fit(cfg: Config, train: pd.DataFrame, test: pd.DataFrame, backend: str | None = None) -> tuple["SentimentModel", dict]:
+    """Fit on `train`, report on `test`. Both are rating-labelled, weakly."""
     backend = backend or cfg.models.sentiment_backend
-
-    train_df = df[df["split"] == "train"]
-    test_df = df[df["split"] == "test"]
-    y_train = weak_labels(train_df["rating"])
-    y_test = weak_labels(test_df["rating"])
-
     model = SentimentModel(backend=backend, base_model=cfg.models.sentiment_base)
     with timed(log, f"sentiment fit [{backend}]") as meta:
-        model.fit(_texts(train_df), y_train, seed=cfg.seed)
-        meta["n"] = len(train_df)
+        model.fit(_texts(train), weak_labels(train["rating"]), seed=cfg.seed)
+        meta["n"] = len(train)
 
-    proba = model.predict_proba(_texts(test_df))
-    y_pred = proba.argmax(axis=1)
-
+    y_test = weak_labels(test["rating"])
+    y_pred = model.predict_proba(_texts(test)).argmax(axis=1)
     metrics = {
         "backend": backend,
-        "n_train": int(len(train_df)),
-        "n_test": int(len(test_df)),
+        "n_train": int(len(train)),
+        "n_test": int(len(test)),
         "accuracy": float(accuracy_score(y_test, y_pred)),
         "macro_f1": float(f1_score(y_test, y_pred, average="macro")),
         "per_class_f1": {
@@ -286,53 +224,21 @@ def train(cfg: Config, backend: str | None = None) -> dict:
         },
         "report": classification_report(y_test, y_pred, target_names=LABEL_NAMES, zero_division=0),
     }
-
-    out = artifacts.sentiment_model(cfg)
-    model.save(out)
-    (out / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     log.info("sentiment[%s]: macro-F1 %.4f accuracy %.4f", backend, metrics["macro_f1"], metrics["accuracy"])
-    return metrics
+    return model, metrics
 
 
-def load_model(cfg: Config) -> SentimentModel:
-    path = artifacts.sentiment_model(cfg)
-    if not (path / "meta.json").exists():
-        raise FileNotFoundError(
-            f"No sentiment model at {path}. Run `python -m src.cli train-sentiment` first."
-        )
-    return SentimentModel.load(path)
-
-
-def score_corpus(cfg: Config) -> int:
-    """Score every review and cache `s` for the feature and aggregation stages."""
-    df = load_corpus(cfg)
-    model = load_model(cfg)
-
+def score(model: "SentimentModel", frame: pd.DataFrame) -> pd.DataFrame:
+    """`s` and the class probabilities for every review in `frame`."""
     with timed(log, "sentiment scoring") as meta:
-        proba = model.predict_proba(_texts(df))
-        meta["n"] = len(df)
-
-    out = pd.DataFrame(
+        proba = model.predict_proba(_texts(frame))
+        meta["n"] = len(frame)
+    return pd.DataFrame(
         {
-            "review_id": df["review_id"].to_numpy(),
+            "review_id": frame["review_id"].to_numpy(),
             "p_negative": proba[:, NEGATIVE],
             "p_neutral": proba[:, NEUTRAL],
             "p_positive": proba[:, POSITIVE],
             "s": polarity_from_proba(proba),
-            "pred_class": proba.argmax(axis=1).astype("int8"),
         }
     )
-    path = artifacts.sentiment_scores(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(path, index=False)
-    log.info("sentiment scores -> %s", path)
-    return len(out)
-
-
-def load_scores(cfg: Config) -> pd.DataFrame:
-    path = artifacts.sentiment_scores(cfg)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"No sentiment scores at {path}. Run `python -m src.cli score-sentiment` first."
-        )
-    return pd.read_parquet(path)

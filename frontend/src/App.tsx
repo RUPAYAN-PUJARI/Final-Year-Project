@@ -1,87 +1,107 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './lib/api'
+import type { RunStatus } from './lib/api'
 import { useAsync, useTheme } from './lib/hooks'
-import { ProductSelector } from './components/ProductSelector'
-import { Button, ErrorState, LoadingPanel, Panel } from './components/primitives'
-import { Overview } from './views/Overview'
+import { DatasetPicker } from './components/DatasetPicker'
+import { RunProgress } from './components/RunProgress'
+import { Button, EmptyState, ErrorState, LoadingPanel, Panel } from './components/primitives'
+import { Verdict } from './views/Verdict'
 import { Reviews } from './views/Reviews'
-import { count, fixed, percent, shortDate } from './lib/format'
+import { Compare } from './views/Compare'
+import { count, shortDate, signed } from './lib/format'
 
-// Recharts and d3-force together are most of the bundle, and neither is needed
-// to paint the overview — which is the view that answers the question people
-// arrive with. They load when their tab is opened.
+// Recharts and d3-force are most of the bundle and neither is needed to paint
+// the verdict, which is the view people arrive for. They load with their tabs.
 const Network = lazy(() => import('./views/Network').then((m) => ({ default: m.Network })))
 const Timeline = lazy(() => import('./views/Timeline').then((m) => ({ default: m.Timeline })))
 
-type Tab = 'overview' | 'reviews' | 'network' | 'timeline'
+type Screen = 'datasets' | 'run' | 'runs' | 'compare'
+type Tab = 'verdict' | 'reviews' | 'network' | 'timeline'
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'overview', label: 'Overview' },
+  { key: 'verdict', label: 'Verdict' },
   { key: 'reviews', label: 'Reviews' },
   { key: 'network', label: 'Network' },
   { key: 'timeline', label: 'Timeline' },
 ]
 
 export default function App() {
-  const [productId, setProductId] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('overview')
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [screen, setScreen] = useState<Screen>('datasets')
+  const [runId, setRunId] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('verdict')
   const [theme, setTheme] = useTheme()
 
   const health = useAsync(() => api.health(), [])
-  const overview = useAsync(() => api.overview(), [], health.data?.corpus_loaded === true)
+  const runs = useAsync(() => api.runs(), [screen], screen === 'runs' || screen === 'compare')
 
-  // Deep links: /?product=P0042#reviews. Keeps a finding shareable.
+  // Deep links: /?run=run-2026…#reviews keeps a finding shareable.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    const initial = params.get('product')
-    if (initial) setProductId(initial)
+    const initial = params.get('run')
+    if (initial) {
+      setRunId(initial)
+      setScreen('run')
+    }
     const hash = window.location.hash.replace('#', '') as Tab
     if (TABS.some((t) => t.key === hash)) setTab(hash)
   }, [])
 
   useEffect(() => {
-    if (!productId) return
     const url = new URL(window.location.href)
-    url.searchParams.set('product', productId)
-    url.hash = tab
+    if (runId && screen === 'run') {
+      url.searchParams.set('run', runId)
+      url.hash = tab
+    } else {
+      url.searchParams.delete('run')
+      url.hash = ''
+    }
     window.history.replaceState(null, '', url)
-  }, [productId, tab])
+  }, [runId, screen, tab])
 
-  const corpusMissing = health.data && !health.data.corpus_loaded
+  const open = useCallback((id: string) => {
+    setRunId(id)
+    setScreen('run')
+    setTab('verdict')
+  }, [])
 
   return (
     <div className="min-h-screen flex flex-col">
       <header className="border-b border-rule bg-surface sticky top-0 z-30">
         <div className="px-4 sm:px-5 h-14 flex items-center gap-4">
-          <button
-            className="lg:hidden text-xs border border-rule px-2 py-1 rounded-[2px]"
-            onClick={() => setDrawerOpen((v) => !v)}
-            aria-expanded={drawerOpen}
-            aria-controls="product-drawer"
-          >
-            Products
-          </button>
-
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <Wordmark />
-            <span className="hidden sm:inline text-[11px] text-muted truncate">
-              trust-weighted review sentiment
-            </span>
-          </div>
+          <Wordmark />
+          <nav className="flex items-center gap-0.5" aria-label="Sections">
+            {(
+              [
+                ['datasets', 'Datasets'],
+                ['runs', 'Runs'],
+                ['compare', 'Compare'],
+              ] as [Screen, string][]
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setScreen(key)}
+                aria-current={screen === key ? 'page' : undefined}
+                className={`px-2.5 py-1 text-xs rounded-[2px] transition-colors ${
+                  screen === key ? 'text-ink bg-raised' : 'text-muted hover:text-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
 
           <div className="ml-auto flex items-center gap-4">
-            {overview.data && (
-              <dl className="hidden md:flex items-center gap-5 text-[11px]">
-                <HeaderStat label="reviews" value={count(overview.data.reviews)} />
-                <HeaderStat label="products" value={count(overview.data.products)} />
-                <HeaderStat
-                  label="distrusted"
-                  value={percent(overview.data.low_credibility_share, 1)}
-                  signal
-                />
-                <HeaderStat label="mean w" value={fixed(overview.data.mean_weight, 3)} />
-              </dl>
+            {health.data && (
+              <span
+                className="hidden md:block text-[11px] text-muted num"
+                title={
+                  health.data.instrument.built
+                    ? `Instrument trained ${shortDate(health.data.instrument.trained_at)}`
+                    : (health.data.instrument.message ?? '')
+                }
+              >
+                {health.data.instrument.built ? health.data.instrument.id : 'no instrument'}
+              </span>
             )}
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -95,172 +115,194 @@ export default function App() {
         </div>
       </header>
 
-      {corpusMissing ? (
-        <main className="flex-1 grid place-items-center p-6">
-          <Panel className="max-w-lg" title="No corpus loaded">
-            <p className="text-xs text-ink-soft leading-relaxed">
-              {health.data?.message ??
-                'The API is running but has no scored corpus to serve.'}
-            </p>
-            <pre className="num text-[11px] bg-ground border border-rule rounded-[2px] p-3 mt-3 overflow-x-auto">
-              python -m src.cli pipeline
-            </pre>
-            <p className="text-xs text-muted mt-2 leading-relaxed">
-              That runs ingestion through scoring. Restart the API afterwards, then reload
-              this page.
-            </p>
-            <div className="mt-3">
-              <Button onClick={health.reload}>Check again</Button>
-            </div>
-          </Panel>
-        </main>
-      ) : (
-        <div className="flex-1 flex min-h-0">
-          <aside
-            id="product-drawer"
-            className={`${
-              drawerOpen ? 'fixed inset-y-14 left-0 z-20 w-72 shadow-xl' : 'hidden'
-            } lg:static lg:block lg:w-[268px] shrink-0 bg-surface border-r border-rule`}
-          >
-            <ProductSelector
-              selected={productId}
-              onSelect={setProductId}
-              onNavigateAway={() => setDrawerOpen(false)}
-            />
-          </aside>
-
-          {drawerOpen && (
-            <button
-              className="lg:hidden fixed inset-0 top-14 bg-ink/25 z-10"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="Close product list"
-            />
-          )}
-
-          <main className="flex-1 min-w-0 flex flex-col">
-            <div className="border-b border-rule bg-surface px-4 sm:px-5">
-              <div className="flex items-end justify-between gap-4 pt-3">
-                <div className="min-w-0">
-                  <h1 className="num text-base text-ink truncate">
-                    {productId ?? 'Select a product'}
-                  </h1>
-                  <p className="text-[11px] text-muted mt-0.5">
-                    {overview.data
-                      ? `corpus ${shortDate(overview.data.date_range.start)} – ${shortDate(
-                          overview.data.date_range.end,
-                        )} · configuration ${overview.data.configuration}`
-                      : ' '}
-                  </p>
-                </div>
-              </div>
-
-              <nav className="flex gap-0.5 mt-2.5 -mb-px" aria-label="Views">
-                {TABS.map((entry) => (
-                  <button
-                    key={entry.key}
-                    onClick={() => setTab(entry.key)}
-                    aria-current={tab === entry.key ? 'page' : undefined}
-                    className={`px-3 py-2 text-xs border-b-2 transition-colors ${
-                      tab === entry.key
-                        ? 'border-ink text-ink'
-                        : 'border-transparent text-muted hover:text-ink'
-                    }`}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
-              </nav>
-            </div>
-
-            <div className="flex-1 p-4 sm:p-5 min-w-0">
-              {!productId ? (
-                <Panel>
-                  <LoadingPanel label="Loading products" rows={4} />
-                </Panel>
-              ) : (
-                <ProductViews productId={productId} tab={tab} />
-              )}
-            </div>
-          </main>
-        </div>
-      )}
+      <main className="flex-1 p-4 sm:p-5 min-w-0 max-w-[1400px] w-full mx-auto">
+        {screen === 'datasets' && <DatasetPicker onStarted={open} />}
+        {screen === 'runs' && (
+          <RunList runs={runs.data ?? []} loading={runs.loading} onOpen={open} onRefresh={runs.reload} />
+        )}
+        {screen === 'compare' && <Compare runs={runs.data ?? []} onOpen={open} />}
+        {screen === 'run' && runId && <RunScreen runId={runId} tab={tab} setTab={setTab} />}
+      </main>
 
       <footer className="border-t border-rule bg-surface px-4 sm:px-5 py-3">
         <p className="text-[11px] text-muted leading-relaxed max-w-4xl">
-          TrustLens reports a statistical likelihood, not a finding of fraud. A low credibility
-          weight means the system observed patterns that often accompany inauthentic reviews; it
-          does not establish that any person acted dishonestly. Reviewer identifiers are
-          pseudonymised throughout.
+          TrustLens reports a statistical likelihood, not a finding of fraud. A low credibility weight
+          means the system observed patterns that often accompany inauthentic reviews; it does not
+          establish that any person acted dishonestly. Reviewer identifiers are pseudonymised
+          throughout, and every corpus is used under the licence shown with it.
         </p>
       </footer>
     </div>
   )
 }
 
-function ProductViews({ productId, tab }: { productId: string; tab: Tab }) {
-  const report = useAsync(() => api.report(productId), [productId])
+function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (tab: Tab) => void }) {
+  const status = useAsync(() => api.run(runId), [runId])
+  const state = status.data?.status
+  const reload = useRef(status.reload)
+  reload.current = status.reload
 
-  if (tab === 'reviews') return <Reviews productId={productId} />
-  if (tab === 'network') {
+  // Poll while the run is in flight, then stop: a finished run never changes.
+  // The ref keeps the effect keyed on the run's state rather than on the
+  // hook's identity, which changes on every render.
+  useEffect(() => {
+    if (!state || state === 'done' || state === 'failed') return
+    const timer = setTimeout(() => reload.current(), 1500)
+    return () => clearTimeout(timer)
+  }, [state, status.data?.progress])
+
+  const report = useAsync(() => api.report(runId), [runId], state === 'done')
+
+  if (status.error) return <ErrorState error={status.error} onRetry={status.reload} />
+  if (!status.data) {
     return (
-      <Suspense fallback={<Panel title="Network"><LoadingPanel label="Loading the graph view" rows={6} /></Panel>}>
-        <Network productId={productId} />
-      </Suspense>
+      <Panel title="Loading run">
+        <LoadingPanel label="Loading run" rows={4} />
+      </Panel>
     )
   }
-  if (tab === 'timeline') {
-    return (
-      <Suspense fallback={<Panel title="Timeline"><LoadingPanel label="Loading the timeline view" rows={6} /></Panel>}>
-        <Timeline productId={productId} />
-      </Suspense>
-    )
-  }
-
+  if (status.data.status !== 'done') return <RunProgress run={status.data} />
   if (report.error) return <ErrorState error={report.error} onRetry={report.reload} />
   if (!report.data) {
     return (
-      <div className="space-y-3.5">
-        <Panel title="Credibility of this corpus">
-          <LoadingPanel label="Computing the report" rows={5} />
-        </Panel>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          <Panel>
-            <LoadingPanel label="Loading" rows={4} />
-          </Panel>
-          <Panel>
-            <LoadingPanel label="Loading" rows={4} />
-          </Panel>
-        </div>
-      </div>
+      <Panel title="Loading results">
+        <LoadingPanel label="Loading results" rows={6} />
+      </Panel>
     )
   }
+
+  const data = report.data
   return (
-    <div className="animate-fade-up">
-      <Overview report={report.data} />
+    <div className="space-y-3.5">
+      <div className="flex items-end justify-between gap-4 flex-wrap border-b border-rule pb-2.5">
+        <div className="min-w-0">
+          <h1 className="text-base text-ink truncate">
+            {data.dataset.display_name}{' '}
+            <span className="text-muted">/ {data.dataset.slice_label}</span>
+          </h1>
+          <p className="text-[11px] text-muted mt-0.5 num">
+            {count(data.verdict.n)} reviews · Δ {signed(data.verdict.manipulation_index, 4)} ·{' '}
+            {data.plan.tier.level} confidence · {runId}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <a href={api.exportUrl(runId, 'csv')} download>
+            <Button>Export CSV</Button>
+          </a>
+          <a href={api.exportUrl(runId, 'pdf')} download>
+            <Button>Export PDF</Button>
+          </a>
+        </div>
+      </div>
+
+      <nav className="flex gap-0.5 -mb-px" aria-label="Views">
+        {TABS.map((entry) => (
+          <button
+            key={entry.key}
+            onClick={() => setTab(entry.key)}
+            aria-current={tab === entry.key ? 'page' : undefined}
+            className={`px-3 py-2 text-xs border-b-2 transition-colors ${
+              tab === entry.key ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink'
+            }`}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="animate-fade-up">
+        {tab === 'verdict' && <Verdict report={data} />}
+        {tab === 'reviews' && <Reviews runId={runId} />}
+        {tab === 'network' && (
+          <Suspense fallback={<Panel title="Network"><LoadingPanel label="Loading the graph" rows={6} /></Panel>}>
+            <Network network={data.network} />
+          </Suspense>
+        )}
+        {tab === 'timeline' && (
+          <Suspense fallback={<Panel title="Timeline"><LoadingPanel label="Loading the timeline" rows={6} /></Panel>}>
+            <Timeline timeline={data.timeline} />
+          </Suspense>
+        )}
+      </div>
     </div>
   )
 }
 
-function HeaderStat({
-  label,
-  value,
-  signal = false,
+function RunList({
+  runs,
+  loading,
+  onOpen,
+  onRefresh,
 }: {
-  label: string
-  value: string
-  signal?: boolean
+  runs: RunStatus[]
+  loading: boolean
+  onOpen: (runId: string) => void
+  onRefresh: () => void
 }) {
+  if (loading && runs.length === 0) {
+    return (
+      <Panel title="Runs">
+        <LoadingPanel label="Loading runs" rows={5} />
+      </Panel>
+    )
+  }
+  if (runs.length === 0) {
+    return (
+      <Panel title="Runs">
+        <EmptyState
+          title="No runs yet"
+          body="Pick a dataset and press Analyse. Every run is kept, so results can be compared later."
+        />
+      </Panel>
+    )
+  }
   return (
-    <div className="text-right">
-      <dt className="label leading-none">{label}</dt>
-      <dd className={`num mt-0.5 ${signal ? 'text-signal' : 'text-ink'}`}>{value}</dd>
-    </div>
+    <Panel
+      title="Runs"
+      hint="Every analysis is stored. Re-running a slice is always an explicit action, never automatic."
+      actions={<Button onClick={onRefresh}>Refresh</Button>}
+      bodyClassName="overflow-x-auto"
+    >
+      <table className="w-full text-xs min-w-[44rem]">
+        <thead>
+          <tr className="text-left text-muted border-b border-rule">
+            <th className="font-normal py-2">Corpus</th>
+            <th className="font-normal">Status</th>
+            <th className="font-normal text-right">n</th>
+            <th className="font-normal text-right">Δ</th>
+            <th className="font-normal text-right">E</th>
+            <th className="font-normal">Tier</th>
+            <th className="font-normal">Finished</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.run_id} className="border-b border-rule-soft/60">
+              <td className="py-1.5">
+                <button onClick={() => onOpen(run.run_id)} className="text-ink hover:underline text-left">
+                  {run.summary?.dataset ?? run.dataset_id}
+                </button>
+                <span className="text-muted"> / {run.summary?.slice ?? run.slice_id}</span>
+              </td>
+              <td className={run.status === 'failed' ? 'text-alert' : 'text-muted'}>
+                {run.status === 'running' ? `${run.stage} ${Math.round(run.progress * 100)}%` : run.status}
+              </td>
+              <td className="num text-right">{run.summary ? count(run.summary.n) : '—'}</td>
+              <td className="num text-right text-ink">{run.summary ? signed(run.summary.delta, 4) : '—'}</td>
+              <td className="num text-right">{run.summary ? run.summary.exposure?.toFixed(4) : '—'}</td>
+              <td className="text-muted">{run.summary?.tier.level ?? '—'}</td>
+              <td className="text-muted">{shortDate(run.finished_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
   )
 }
 
 function Wordmark() {
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex items-center gap-2 shrink-0">
       <span aria-hidden className="flex items-end gap-[2px] h-4">
         <i className="w-[2px] h-2 bg-signal" />
         <i className="w-[2px] h-3 bg-muted" />

@@ -23,8 +23,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.config import Config
-from src.features.base import FeatureExtractor, safe_divide
+from src.features.base import EmbeddingAwareExtractor, FeatureInputMissing, safe_divide
 from src.logging_conf import get_logger
 
 log = get_logger(__name__)
@@ -48,64 +47,80 @@ SELF_DUPLICATE_THRESHOLD = 0.90
 #: capped sample rather than the full pairwise matrix. Logged when it fires.
 MAX_SELF_COMPARE = 400
 
+REVIEWER = ("reviewer_id",)
 
-class BehaviouralExtractor(FeatureExtractor):
+
+class BehaviouralExtractor(EmbeddingAwareExtractor):
     family = "behavioural"
     feature_names = FEATURES
-
-    def __init__(self, cfg: Config, embeddings: np.ndarray | None = None, embedding_ids: pd.Index | None = None) -> None:
-        super().__init__()
-        self.cfg = cfg
-        self.embeddings = embeddings
-        self.embedding_ids = embedding_ids
+    requirements = {
+        "beh_reviewer_review_count": REVIEWER,
+        "beh_reviewer_max_per_day": ("reviewer_id", "timestamp"),
+        "beh_is_singleton": REVIEWER,
+        "beh_reviewer_five_star_ratio": REVIEWER,
+        "beh_reviewer_rating_std": REVIEWER,
+        "beh_reviewer_avg_length": REVIEWER,
+        "beh_days_after_first_review": ("product_id", "timestamp"),
+        "beh_verified_purchase": ("verified_flag",),
+        "beh_category_breadth": ("reviewer_id", "category"),
+        "beh_self_duplicate_ratio": REVIEWER,
+        "beh_helpful_votes_norm": ("helpful_votes", "timestamp"),
+    }
 
     def _compute(self, df: pd.DataFrame) -> pd.DataFrame:
-        work = df[
-            ["review_id", "reviewer_id", "product_id", "rating", "timestamp", "verified_purchase",
-             "helpful_votes", "product_category", "body"]
-        ].copy()
-        work["day"] = work["timestamp"].dt.floor("D")
-        work["body_length"] = work["body"].astype("string").fillna("").str.len()
-
-        by_reviewer = work.groupby("reviewer_id", sort=False)
-
-        review_count = by_reviewer["review_id"].transform("size").astype("float64")
-        five_star = by_reviewer["rating"].transform(lambda s: (s == 5).mean())
-        rating_std = by_reviewer["rating"].transform("std")
-        avg_length = by_reviewer["body_length"].transform("mean")
-
-        # Max reviews posted by this reviewer on any single calendar day.
-        per_day = work.groupby(["reviewer_id", "day"], sort=False)["review_id"].transform("size")
-        max_per_day = per_day.groupby(work["reviewer_id"]).transform("max").astype("float64")
-
-        category_breadth = by_reviewer["product_category"].transform("nunique").astype("float64")
-
-        first_review = work.groupby("product_id", sort=False)["timestamp"].transform("min")
-        days_after_first = (work["timestamp"] - first_review).dt.total_seconds() / 86400.0
-
-        age_days = np.maximum(
-            (work["timestamp"].max() - work["timestamp"]).dt.total_seconds() / 86400.0, 1.0
-        )
-        helpful_norm = safe_divide(work["helpful_votes"].astype("float64"), age_days)
-
+        work = df.reset_index(drop=True)
         out = pd.DataFrame(index=range(len(work)))
-        out["beh_reviewer_review_count"] = review_count.to_numpy()
-        out["beh_reviewer_max_per_day"] = max_per_day.to_numpy()
-        out["beh_is_singleton"] = (review_count == 1).astype("float64").to_numpy()
-        out["beh_reviewer_five_star_ratio"] = five_star.to_numpy()
-        # A single-review reviewer has no rating variance to speak of. Zero is
-        # the honest value and it coincides with the suspicious case (a reviewer
-        # who never varies), so the model sees it alongside beh_is_singleton.
-        out["beh_reviewer_rating_std"] = rating_std.fillna(0.0).to_numpy()
-        out["beh_reviewer_avg_length"] = avg_length.to_numpy()
-        out["beh_days_after_first_review"] = days_after_first.to_numpy()
-        out["beh_verified_purchase"] = (
-            work["verified_purchase"].astype("boolean").fillna(False).astype("float64").to_numpy()
-        )
-        out["beh_category_breadth"] = category_breadth.to_numpy()
-        out["beh_helpful_votes_norm"] = helpful_norm
-        out["beh_self_duplicate_ratio"] = self._self_duplicate_ratio(work)
-        return out
+
+        if self.wants_any(*[f for f, needs in self.requirements.items() if "reviewer_id" in needs]):
+            by_reviewer = work.groupby("reviewer_id", sort=False)
+            review_count = by_reviewer["review_id"].transform("size").astype("float64")
+            if self.wants("beh_reviewer_review_count"):
+                out["beh_reviewer_review_count"] = review_count.to_numpy()
+            if self.wants("beh_reviewer_max_per_day"):
+                # Max reviews posted by this reviewer on any single calendar day.
+                day = work["timestamp"].dt.floor("D")
+                per_day = work.groupby([work["reviewer_id"], day], sort=False)["review_id"].transform("size")
+                out["beh_reviewer_max_per_day"] = (
+                    per_day.groupby(work["reviewer_id"]).transform("max").astype("float64").to_numpy()
+                )
+            if self.wants("beh_is_singleton"):
+                out["beh_is_singleton"] = (review_count == 1).astype("float64").to_numpy()
+            if self.wants("beh_reviewer_five_star_ratio"):
+                out["beh_reviewer_five_star_ratio"] = (
+                    (work["rating"] == 5).astype("float64").groupby(work["reviewer_id"]).transform("mean").to_numpy()
+                )
+            if self.wants("beh_reviewer_rating_std"):
+                # A single-review reviewer has no rating variance to speak of.
+                # Zero is the honest value and it coincides with the suspicious
+                # case (a reviewer who never varies), so the model sees it
+                # alongside beh_is_singleton.
+                out["beh_reviewer_rating_std"] = by_reviewer["rating"].transform("std").fillna(0.0).to_numpy()
+            if self.wants("beh_reviewer_avg_length"):
+                length = work["body"].astype("string").fillna("").str.len().astype("float64")
+                out["beh_reviewer_avg_length"] = length.groupby(work["reviewer_id"]).transform("mean").to_numpy()
+
+        if self.wants("beh_days_after_first_review"):
+            first_review = work.groupby("product_id", sort=False)["timestamp"].transform("min")
+            out["beh_days_after_first_review"] = (
+                (work["timestamp"] - first_review).dt.total_seconds() / 86400.0
+            ).to_numpy()
+        if self.wants("beh_verified_purchase"):
+            out["beh_verified_purchase"] = work["verified_purchase"].astype("float64").to_numpy()
+        if self.wants("beh_category_breadth"):
+            out["beh_category_breadth"] = (
+                work.groupby("reviewer_id", sort=False)["product_category"]
+                .transform("nunique")
+                .astype("float64")
+                .to_numpy()
+            )
+        if self.wants("beh_self_duplicate_ratio"):
+            out["beh_self_duplicate_ratio"] = self._self_duplicate_ratio(work)
+        if self.wants("beh_helpful_votes_norm"):
+            age_days = np.maximum(
+                (work["timestamp"].max() - work["timestamp"]).dt.total_seconds() / 86400.0, 1.0
+            )
+            out["beh_helpful_votes_norm"] = safe_divide(work["helpful_votes"].astype("float64"), age_days)
+        return out[self.active]
 
     def _self_duplicate_ratio(self, work: pd.DataFrame) -> np.ndarray:
         """Fraction of a reviewer's own reviews near-duplicating another of their own.
@@ -117,7 +132,9 @@ class BehaviouralExtractor(FeatureExtractor):
         n = len(work)
         out = np.zeros(n, dtype="float64")
         if self.embeddings is None or self.embedding_ids is None:
-            return np.full(n, np.nan)
+            raise FeatureInputMissing(
+                "behavioural: beh_self_duplicate_ratio needs review embeddings and none were supplied"
+            )
 
         positions = self.embedding_ids.get_indexer(pd.Index(work["review_id"].to_numpy()))
         if (positions < 0).any():

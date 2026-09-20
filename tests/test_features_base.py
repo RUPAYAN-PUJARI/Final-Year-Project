@@ -17,20 +17,19 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.config import FeatureFamilies
-from src.features.assemble import build_extractors, build_matrix, feature_names
-from src.features.base import FeatureExtractor, NotFittedError, safe_divide
+from src.features.assemble import build_extractors, build_matrix, runtime_tokens
+from src.features.base import (
+    EmbeddingAwareExtractor,
+    FeatureExtractor,
+    NotFittedError,
+    safe_divide,
+)
+from src.features.plan import plan_features
 
 
 @pytest.fixture
-def extractors(offline_cfg, fixture_embeddings):
-    matrix, ids, _ = fixture_embeddings
-    return build_extractors(
-        offline_cfg,
-        FeatureFamilies(),
-        embeddings=matrix,
-        embedding_ids=ids,
-    )
+def extractors(offline_cfg, fixture_plan, fixture_inputs):
+    return build_extractors(offline_cfg, fixture_plan, fixture_inputs)
 
 
 def _ids(extractor: FeatureExtractor) -> str:
@@ -98,7 +97,7 @@ class TestContract:
             out = extractor.fit(train).transform(split_corpus)
             assert out.index.name == "review_id"
             assert list(out.index) == list(split_corpus["review_id"])
-            assert list(out.columns) == extractor.feature_names
+            assert list(out.columns) == extractor.active
 
     def test_imputation_uses_train_median(self, extractors, split_corpus) -> None:
         train = split_corpus[split_corpus["split"] == "train"]
@@ -109,30 +108,42 @@ class TestContract:
 
 
 class TestAssembly:
-    def test_matrix_covers_every_enabled_feature(self, offline_cfg, split_corpus) -> None:
-        features, timings = build_matrix(offline_cfg, FeatureFamilies(), split_corpus, use_cache=False)
-        assert list(features.columns) == feature_names(offline_cfg, FeatureFamilies())
-        assert len(features) == len(split_corpus)
-        assert set(timings["family"]) == {"linguistic", "behavioural", "temporal", "relational"}
+    @staticmethod
+    def inputs(fixture_inputs) -> dict:
+        return dict(
+            sentiment=fixture_inputs.sentiment,
+            embeddings=fixture_inputs.embeddings,
+            embedding_ids=fixture_inputs.embedding_ids,
+        )
 
-    def test_disabling_a_family_removes_its_columns(self, offline_cfg, split_corpus) -> None:
-        families = FeatureFamilies(relational=False)
-        features, _ = build_matrix(offline_cfg, families, split_corpus, use_cache=False)
+    def test_matrix_covers_exactly_the_plan(self, offline_cfg, split_corpus, fixture_plan, fixture_inputs) -> None:
+        features, report = build_matrix(offline_cfg, fixture_plan, split_corpus, **self.inputs(fixture_inputs))
+        assert list(features.columns) == list(fixture_plan.active)
+        assert len(features) == len(split_corpus)
+        assert {t["family"] for t in report["timings"]} == {"linguistic", "behavioural", "temporal", "relational"}
+
+    def test_disabling_a_family_removes_its_columns(self, offline_cfg, split_corpus, fixture_plan, fixture_inputs) -> None:
+        plan = plan_features(
+            fixture_plan.fields,
+            runtime=runtime_tokens(offline_cfg),
+            families_enabled=("linguistic", "behavioural", "temporal"),
+        )
+        features, _ = build_matrix(offline_cfg, plan, split_corpus, **self.inputs(fixture_inputs))
         assert not any(c.startswith("rel_") for c in features.columns)
         assert any(c.startswith("beh_") for c in features.columns)
 
-    def test_no_families_enabled_is_an_error(self, offline_cfg, split_corpus) -> None:
-        families = FeatureFamilies(linguistic=False, behavioural=False, temporal=False, relational=False)
-        with pytest.raises(ValueError, match="no feature families"):
-            build_matrix(offline_cfg, families, split_corpus, use_cache=False)
+    def test_an_empty_plan_is_an_error(self, offline_cfg, split_corpus) -> None:
+        plan = plan_features(frozenset(), runtime=frozenset(), families_enabled=())
+        with pytest.raises(ValueError, match="no active features"):
+            build_matrix(offline_cfg, plan, split_corpus, sentiment=None)
 
-    def test_corpus_without_split_column_is_rejected(self, offline_cfg, corpus) -> None:
-        with pytest.raises(KeyError, match="split"):
-            build_matrix(offline_cfg, FeatureFamilies(), corpus, use_cache=False)
-
-    def test_family_slug_identifies_the_configuration(self) -> None:
-        assert FeatureFamilies().slug() == "full"
-        assert FeatureFamilies(linguistic=False).slug() == "behavioural+temporal+relational"
+    def test_imputation_is_fitted_on_the_training_split(self, offline_cfg, split_corpus, fixture_plan, fixture_inputs) -> None:
+        """Poisoning non-train rows must not move a single fitted parameter."""
+        _, clean = build_matrix(offline_cfg, fixture_plan, split_corpus, **self.inputs(fixture_inputs))
+        poisoned = split_corpus.copy()
+        poisoned.loc[poisoned["split"] != "train", "helpful_votes"] = 9999
+        _, dirty = build_matrix(offline_cfg, fixture_plan, poisoned, **self.inputs(fixture_inputs))
+        assert clean["imputation_params"] == dirty["imputation_params"]
 
 
 class TestHelpers:
@@ -144,3 +155,39 @@ class TestHelpers:
     def test_safe_divide_never_returns_non_finite(self) -> None:
         out = safe_divide(np.array([np.inf, 1.0, 0.0]), np.array([0.0, 0.0, 0.0]))
         assert np.isfinite(out).all()
+
+
+class TestEmbeddingAwareExtractors:
+    """Behavioural and relational both read the corpus embeddings.
+
+    They took an identical constructor, written out twice. One shared base
+    means a change to how embeddings reach an extractor cannot be applied to
+    one family and forgotten in the other.
+    """
+
+    def test_both_families_share_one_constructor(self):
+        from src.features.behavioural import BehaviouralExtractor
+        from src.features.relational import RelationalExtractor
+
+        assert issubclass(BehaviouralExtractor, EmbeddingAwareExtractor)
+        assert issubclass(RelationalExtractor, EmbeddingAwareExtractor)
+        # Neither may reintroduce its own copy of it.
+        assert "__init__" not in vars(BehaviouralExtractor)
+        assert "__init__" not in vars(RelationalExtractor)
+
+    def test_embeddings_reach_the_extractor(self, offline_cfg):
+        from src.features.relational import RelationalExtractor
+
+        matrix = np.zeros((3, 4), dtype="float32")
+        ids = pd.Index(["r1", "r2", "r3"], name="review_id")
+        extractor = RelationalExtractor(offline_cfg, embeddings=matrix, embedding_ids=ids)
+        assert extractor.embeddings is matrix
+        assert extractor.embedding_ids is ids
+        assert extractor.cfg is offline_cfg
+
+    def test_embeddings_are_optional(self, offline_cfg):
+        from src.features.behavioural import BehaviouralExtractor
+
+        extractor = BehaviouralExtractor(offline_cfg)
+        assert extractor.embeddings is None
+        assert extractor.embedding_ids is None

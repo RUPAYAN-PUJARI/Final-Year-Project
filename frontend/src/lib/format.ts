@@ -61,28 +61,6 @@ export function describeDelta(delta: number | null | undefined): string {
   return `The visible average is ${size}ly more negative than the credible reviews support — the signature of review bombing.`
 }
 
-export const BAND_LABEL: Record<string, string> = {
-  credible: 'Credible',
-  uncertain: 'Uncertain',
-  doubtful: 'Doubtful',
-  low: 'Low',
-}
-
-/**
- * A weight's position on the ink → signal ramp.
- *
- * Full credibility is ink; credibility loss is the signal colour. Nothing in
- * between introduces a third hue, so the strip reads as one continuous
- * measurement rather than a set of categories.
- */
-export function weightColor(w: number): string {
-  const clamped = Math.max(0, Math.min(1, w))
-  if (clamped >= 0.75) return 'var(--color-ink)'
-  if (clamped >= 0.5) return 'var(--color-muted)'
-  if (clamped >= 0.25) return 'color-mix(in oklab, var(--color-signal) 55%, var(--color-muted))'
-  return 'var(--color-signal)'
-}
-
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }

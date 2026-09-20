@@ -26,14 +26,25 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          # Core only. The optional wheels each have a documented fallback in
-          # src/compat.py, and CI exercises those fallback paths deliberately.
-          pip install numpy'<2' pandas pyarrow scipy scikit-learn networkx PyYAML \
-                      pydantic typer fastapi 'uvicorn[standard]' SQLAlchemy matplotlib \
-                      joblib tqdm python-multipart pytest pytest-cov httpx
+          # Core only, straight from pyproject: no second copy of the
+          # dependency list to drift. The optional wheels each have a
+          # documented fallback in src/compat.py, and CI exercises those
+          # fallback paths deliberately by leaving the `full` extra out.
+          pip install -e '.[dev]'
 
       - name: Show capabilities
         run: python -m src.cli doctor
+
+      - name: Check the catalogue parses and every adapter resolves
+        run: |
+          python -c "
+          from src.config import get_config
+          from src.datasets.registry import registry_for, resolve_adapter_class
+          registry = registry_for(get_config())
+          for entry in registry.entries():
+              resolve_adapter_class(entry.adapter)
+          print(f'{len(registry.picker())} datasets in the picker, {len(registry.withheld())} withheld')
+          "
 
       - name: Run tests with coverage
         run: |

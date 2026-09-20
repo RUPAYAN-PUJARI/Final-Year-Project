@@ -4,9 +4,9 @@ Reviewer-disjoint three-way split (BUILD_SPEC §7.3.4). Assignment is a stable `
 
 | Split | Reviews | Share | Reviewers | Share | Products | Positive rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| train | 27,831 | 56.3% | 7,699 | 59.3% | 600 | 5.49% |
-| calibration | 11,358 | 23.0% | 2,635 | 20.3% | 600 | 4.71% |
-| test | 10,217 | 20.7% | 2,639 | 20.3% | 600 | 5.54% |
+| train | 32,471 | 59.7% | 27,094 | 59.9% | 6,737 | 7.72% |
+| calibration | 10,862 | 20.0% | 8,988 | 19.9% | 3,830 | 8.60% |
+| test | 11,015 | 20.3% | 9,127 | 20.2% | 3,930 | 8.23% |
 
 ## Leakage check
 

@@ -7,7 +7,9 @@ import pandas as pd
 import pytest
 
 from src.data import schema
+from src.features.base import FeatureInputMissing
 from src.features.relational import (
+    GRAPH_FEATURES,
     RelationalExtractor,
     build_bipartite,
     duplicate_clusters,
@@ -23,7 +25,7 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
         "verified_purchase": True,
         "helpful_votes": 0,
         "product_category": "Electronics",
-        "source": "synthetic",
+        "source": "fixture",
         "is_synthetic": False,
         "label_weak": 0,
         "timestamp": "2025-01-01",
@@ -32,6 +34,10 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
     out["review_id"] = [f"r{i}" for i in range(len(out))]
     out["timestamp"] = pd.to_datetime(out["timestamp"], utc=True)
     return schema.coerce(out)
+
+
+#: The co-review graph; needs reviewer and product ids but no embeddings.
+GRAPH_ONLY = list(GRAPH_FEATURES)
 
 
 def _unit(vectors: list[list[float]]) -> np.ndarray:
@@ -105,24 +111,24 @@ class TestGraphFeatures:
         return _frame(rows)
 
     def test_coreview_group_captures_the_ring(self, offline_cfg, ring_corpus) -> None:
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(ring_corpus)
         group = out["rel_coreview_group_size"].to_numpy()
         ring_rows = ring_corpus["reviewer_id"].str.startswith("ring").to_numpy()
         assert group[ring_rows].min() == 3.0
         assert group[~ring_rows].max() == 1.0
 
     def test_jaccard_is_one_for_identical_product_sets(self, offline_cfg, ring_corpus) -> None:
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(ring_corpus)
         ring_rows = ring_corpus["reviewer_id"].str.startswith("ring").to_numpy()
         assert out["rel_reviewer_jaccard_max"].to_numpy()[ring_rows].min() == pytest.approx(1.0)
 
     def test_clustering_coefficient_is_one_inside_a_triangle(self, offline_cfg, ring_corpus) -> None:
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(ring_corpus)
         ring_rows = ring_corpus["reviewer_id"].str.startswith("ring").to_numpy()
         assert out["rel_clustering_coef"].to_numpy()[ring_rows].min() == pytest.approx(1.0)
 
     def test_degrees(self, offline_cfg, ring_corpus) -> None:
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(ring_corpus)
         ring_rows = ring_corpus["reviewer_id"].str.startswith("ring").to_numpy()
         assert out["rel_reviewer_degree"].to_numpy()[ring_rows].min() == 4.0
         assert out["rel_product_degree"].min() >= 3.0
@@ -130,17 +136,18 @@ class TestGraphFeatures:
     def test_solo_reviewers_are_not_grouped(self, offline_cfg) -> None:
         """Sharing one popular product must not put strangers in a group."""
         rows = [{"reviewer_id": f"u{i}", "product_id": "popular"} for i in range(50)]
-        out = RelationalExtractor(offline_cfg).fit_transform(_frame(rows))
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(_frame(rows))
         assert out["rel_coreview_group_size"].max() == 1.0
 
     def test_projection_cap_is_respected(self, offline_cfg, ring_corpus) -> None:
         offline_cfg.relational.max_graph_nodes = 2
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
+        out = RelationalExtractor(offline_cfg, features=GRAPH_ONLY).fit_transform(ring_corpus)
         assert np.isfinite(out.to_numpy()).all()
 
-    def test_missing_embeddings_impute_similarity_features(self, offline_cfg, ring_corpus) -> None:
-        out = RelationalExtractor(offline_cfg).fit_transform(ring_corpus)
-        assert np.isfinite(out[["rel_max_cosine", "rel_dup_cluster_size"]].to_numpy()).all()
+    def test_similarity_without_embeddings_is_refused(self, offline_cfg, ring_corpus) -> None:
+        """It used to be imputed to a constant; a constant is not a measurement."""
+        with pytest.raises(FeatureInputMissing, match="embeddings"):
+            RelationalExtractor(offline_cfg, features=["rel_max_cosine"]).fit_transform(ring_corpus)
 
     def test_similarity_features_flag_near_duplicate_ring_text(self, offline_cfg) -> None:
         rows = [{"reviewer_id": f"ring{i}", "product_id": "t1"} for i in range(4)]

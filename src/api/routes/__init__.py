@@ -1,5 +1,5 @@
-"""API route modules."""
+"""API routers, one per resource."""
 
-from src.api.routes import health, ingest, products, reviews
+from src.api.routes import compare, datasets, runs, system
 
-__all__ = ["health", "ingest", "products", "reviews"]
+__all__ = ["compare", "datasets", "runs", "system"]

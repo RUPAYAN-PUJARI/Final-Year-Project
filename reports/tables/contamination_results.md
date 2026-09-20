@@ -1,47 +1,43 @@
 # Controlled contamination results
 
-12 host products, 5 seeds per rate, both polarities. Values are means over seeds and host products; ± is the standard deviation across runs.
-
-Nothing is refitted on the contaminated corpus — the credibility model, the sentiment model and the feature imputation parameters all come from the original training split, as they would at deployment.
-
-## Negative injection (review bombing)
-
-| True rate | Δ | S_naive | S_trust | E (exposure) | w̄ injected | w̄ genuine |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0% | **+0.0082** ± 0.0053 | +0.5351 | +0.5269 | 0.0308 ± 0.0184 | — | 0.969 |
-| 5% | **-0.0652** ± 0.0093 | +0.4612 | +0.5265 | 0.0813 ± 0.0197 | 0.000 | 0.966 |
-| 10% | **-0.1441** ± 0.0122 | +0.3822 | +0.5263 | 0.1320 ± 0.0176 | 0.000 | 0.966 |
-| 20% | **-0.2948** ± 0.0204 | +0.2318 | +0.5266 | 0.2266 ± 0.0143 | 0.000 | 0.968 |
-
-- Monotonic in the expected direction: **True**
-- Correlation between rate and Δ: **r = -0.9999**
-- Δ at 0% injection: +0.0082 — the false-alarm floor
-- Exposure MAE against the true rate: 0.0302 (baseline-corrected 0.0015)
+12 host products from **Amazon Fine Food Reviews** that the instrument (`inst-20260920-3f9407e3`) never trained on, 1,789 real reviews between them; 5 seeds per rate; both polarities. Injected text is machine-generated (Salminen et al., CC BY 4.0) from a pool the text branch never saw. Values are means over seeds and hosts; ± is the standard deviation. Nothing is refitted on a contaminated corpus.
 
 ## Positive injection (promotional inflation)
 
-| True rate | Δ | S_naive | S_trust | E (exposure) | w̄ injected | w̄ genuine |
+| True rate | Δ | S_naive | S_trust | E | w̄ injected | w̄ real |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0% | **+0.0082** ± 0.0053 | +0.5351 | +0.5269 | 0.0308 ± 0.0184 | — | 0.969 |
-| 5% | **+0.0302** ± 0.0075 | +0.5568 | +0.5266 | 0.0779 ± 0.0170 | 0.000 | 0.969 |
-| 10% | **+0.0535** ± 0.0123 | +0.5803 | +0.5268 | 0.1281 ± 0.0154 | 0.000 | 0.970 |
-| 20% | **+0.0982** ± 0.0228 | +0.6249 | +0.5267 | 0.2243 ± 0.0132 | 0.000 | 0.971 |
+| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 ± 0.0075 | — | 0.982 |
+| 5% | **+0.0105** ± 0.0138 | +0.5017 | +0.4913 | 0.0629 ± 0.0111 | 0.120 | 0.981 |
+| 10% | **+0.0231** ± 0.0256 | +0.5161 | +0.4930 | 0.1075 ± 0.0099 | 0.099 | 0.981 |
+| 20% | **+0.0481** ± 0.0495 | +0.5444 | +0.4962 | 0.2005 ± 0.0122 | 0.078 | 0.980 |
 
 - Monotonic in the expected direction: **True**
-- Correlation between rate and Δ: **r = +1.0000**
-- Δ at 0% injection: +0.0082 — the false-alarm floor
-- Exposure MAE against the true rate: 0.0278 (baseline-corrected 0.0030)
+- Correlation between rate and Δ: **r = +0.9999**
+- Δ at 0%: -0.0029: the hosts' own baseline, false alarms plus any real manipulation they already carried
+- Recovery error, MAE(E − E₀, rate): 0.0084
+
+## Negative injection (review bombing)
+
+| True rate | Δ | S_naive | S_trust | E | w̄ injected | w̄ real |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 ± 0.0075 | — | 0.982 |
+| 5% | **-0.0099** ± 0.0218 | +0.4747 | +0.4846 | 0.0645 ± 0.0102 | 0.065 | 0.982 |
+| 10% | **-0.0184** ± 0.0326 | +0.4652 | +0.4835 | 0.1117 ± 0.0095 | 0.040 | 0.983 |
+| 20% | **-0.0354** ± 0.0666 | +0.4450 | +0.4804 | 0.2072 ± 0.0117 | 0.033 | 0.983 |
+
+- Monotonic in the expected direction: **True**
+- Correlation between rate and Δ: **r = -0.9993**
+- Δ at 0%: -0.0029: the hosts' own baseline, false alarms plus any real manipulation they already carried
+- Recovery error, MAE(E − E₀, rate): 0.0053
 
 ## Verdict
 
-**GATE PASSED — negative: monotonic=True, r=-0.9999, Δ span -0.3030; positive: monotonic=True, r=+1.0000, Δ span +0.0900**
+**GATE PASSED: negative: monotonic=True, r=-0.9993, Δ span -0.0324; positive: monotonic=True, r=+0.9999, Δ span +0.0510**
 
-## How to read Δ and E
+## Reading it
 
-Δ is in sentiment units — the gap between what the visible average says and what the credible reviews say. It cannot be differenced against an injection rate, which is a fraction, so the recovery error above uses **E**, the share of the corpus the model declines to trust, which shares the rate's scale by construction.
+Δ is in sentiment units: the gap between the visible average and what the credible reviews say. A rate is a fraction, so recovery is measured on E, the share of the corpus the model declines to trust, above its 0% baseline.
 
-The non-zero Δ at 0% injection is the method's false-alarm floor: the credibility model distrusts some genuine reviews. Reporting it is the point; subtracting it away would not be.
-
-One property of this injection worth stating: each injected review comes from its own throwaway account, which models a campaign bought in bulk rather than a ring of long-lived accounts. It therefore exercises the linguistic and text evidence and the singleton/verification signals, but not co-review structure — the base corpus's own rings are what exercise that.
+Injected campaigns follow `config/config.yaml` → `injection`: rings of new accounts posting rewordings in a burst, lone shills, and established host reviewers paid to post. What the curve shows is recovery of *this* injection. It supports, but does not by itself prove, sensitivity to real manipulation of the same kinds.
 
 Figures: `reports/figures/contamination_curve.png`, `reports/figures/contamination_weights.png`.

@@ -1,13 +1,16 @@
-"""API tests (BUILD_SPEC §7.7, §9).
+"""API and run orchestration (SPEC_v3 §4, §6.4).
 
-The store is built from a small scored corpus written into a tmp directory, so
-these run in seconds and never read the real `data/` tree or the project's
-SQLite file. Endpoints that need a trained model are covered by their own
-module's tests; here we check the contract, the pagination, the error paths and
-the pseudonymisation guarantee.
+The instrument is stubbed. What is under test here is the machinery around it:
+stages and persistence, the licence guard on the way in, the shapes the
+dashboard reads, comparability enforcement, export provenance, and the promise
+that a run survives a server restart. The instrument's own behaviour is tested
+in `test_instrument.py`, and the models' in the feature and aggregation suites.
 """
 
 from __future__ import annotations
+
+import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -15,284 +18,333 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src import artifacts
-from src.api.deps import get_store
-from src.api.main import app
-from src.api.store import AnalysisStore
-from src.pipeline import SCORED_COLUMNS
+from src.features.assemble import runtime_tokens
+from src.features.plan import plan_features
+from src.runs.executor import RunManager, execute
+from src.runs.store import RunStore
 
-PREFIX = "/api/v1"
+
+class StubInstrument:
+    """Scores deterministically from the text, with no models involved."""
+
+    id = "inst-test-0001"
+
+    def __init__(self, cfg, fields=None, excluded=frozenset()):
+        self.cfg = cfg
+        self._fields = fields
+        self._excluded = excluded
+        self.meta = {
+            "id": self.id,
+            "trained_at": "2026-09-20T00:00:00+00:00",
+            "reference": {
+                "display_name": "Stub reference",
+                "dataset_id": "stub_reference",
+                "sample_size": 1000,
+                "licence": "CC0-1.0",
+            },
+        }
+
+    def exclusions(self, dataset_id: str) -> frozenset[str]:
+        return self._excluded
+
+    def plan(self, fields, families=None):
+        return plan_features(
+            self._fields if self._fields is not None else fields,
+            runtime=runtime_tokens(self.cfg) - {"perplexity_model"},
+            families_enabled=families or ("linguistic", "behavioural", "temporal", "relational"),
+        )
+
+    def plan_metrics(self, plan) -> dict:
+        return {"roc_auc": 0.9, "pr_auc": 0.8, "f1": 0.7, "ece": 0.02, "n_test": 500}
+
+    def score(self, frame, plan, *, embedding_cache=None, progress=None):
+        frame = frame.reset_index(drop=True)
+        if progress:
+            progress(0.5, "embedding review text")
+            progress(1.0, "credibility model")
+        # Deterministic pseudo-scores: long reviews are trusted, short ones are not.
+        lengths = frame["body"].str.len().to_numpy(dtype="float64")
+        w = np.clip(lengths / max(lengths.max(), 1.0), 0.02, 1.0)
+        scored = frame.assign(
+            s=(frame["rating"].to_numpy() - 3.0) / 2.0,
+            p_tabular=1 - w,
+            p_text=1 - w,
+            p_manipulated=1 - w,
+            w=w,
+        )
+        features = pd.DataFrame(
+            {name: np.linspace(0, 1, len(frame)) for name in plan.active},
+            index=pd.Index(frame["review_id"].to_numpy(), name="review_id"),
+        )
+        return scored, features, {"imputation": [], "timings": [{"family": "linguistic", "seconds": 0.1}]}
+
+
+UPLOAD_CSV = """review_id,product_id,user_id,stars,review_text,date
+r1,p1,u1,5,This blender is quiet and the jug seals properly every time,2024-01-02 10:15:00
+r2,p1,u2,1,Broke on day two,2024-01-05 18:40:00
+r3,p1,u3,4,Solid value for the price and it was easy to set up at home,2024-01-06 09:00:00
+r4,p2,u1,2,Instructions were missing and the support line never replied to me,2024-02-12 21:30:00
+r5,p2,u4,5,Excellent little machine that has survived a year of daily use,2024-02-14 08:20:00
+r6,p2,u5,3,It is fine but the lid rattles when the motor is at full speed,2024-02-15 11:05:00
+"""
 
 
 @pytest.fixture
-def scored_corpus(split_corpus: pd.DataFrame) -> pd.DataFrame:
-    """Fixture corpus with plausible s and w attached.
+def dataset(tmp_cfg, tmp_path):
+    """An uploaded corpus, so the tests never touch a download."""
+    from src.datasets.adapters import user_upload
 
-    Manipulated rows get low weights and strongly positive sentiment, so the
-    aggregation actually has something to find and Δ is non-trivial.
+    source = tmp_path / "corpus.csv"
+    source.write_text(UPLOAD_CSV, encoding="utf-8")
+    return user_upload.register(
+        tmp_cfg, source, display_name="Test corpus", licence="CC0-1.0",
+        licence_source="the test suite", citation="Test corpus, 2026.",
+    )
+
+
+@pytest.fixture
+def store(tmp_cfg) -> RunStore:
+    return RunStore.for_config(tmp_cfg)
+
+
+@pytest.fixture
+def client(tmp_cfg, monkeypatch):
+    """The app, wired to tmp paths and the stub instrument.
+
+    Dependencies declared with `Depends` are replaced through
+    `app.dependency_overrides`, which keys on the original function object.
+    Helpers the route bodies call directly are patched where they are looked
+    up, which is the route module's own namespace.
     """
-    rng = np.random.default_rng(11)
-    df = split_corpus.copy()
-    manipulated = (df["label_weak"] == 1).to_numpy()
+    from src.api import deps
+    from src.api.main import app
 
-    df["w"] = np.where(
-        manipulated,
-        rng.uniform(0.02, 0.35, len(df)),
-        rng.uniform(0.55, 0.99, len(df)),
-    )
-    df["s"] = np.where(
-        manipulated,
-        rng.uniform(0.75, 1.0, len(df)),
-        np.clip((df["rating"].to_numpy() - 3.0) / 2.0 + rng.normal(0, 0.15, len(df)), -1, 1),
-    )
-    df["p_manipulated"] = 1.0 - df["w"]
-    df["p_tabular"] = df["p_manipulated"]
-    df["p_text"] = df["p_manipulated"]
-    return df[SCORED_COLUMNS]
+    for cached in (deps.get_settings, deps.get_store, deps.get_manager):
+        cached.cache_clear()
 
+    manager = RunManager(tmp_cfg, RunStore.for_config(tmp_cfg))
+    manager.instrument = lambda: StubInstrument(tmp_cfg)  # type: ignore[method-assign]
+    for module in ("datasets", "runs", "system"):
+        monkeypatch.setattr(f"src.api.routes.{module}.get_manager", lambda: manager, raising=False)
+        monkeypatch.setattr(f"src.api.routes.{module}.get_store", lambda: manager.store, raising=False)
+    monkeypatch.setattr("src.api.main.get_manager", lambda: manager)
 
-@pytest.fixture
-def client(tmp_cfg, tmp_path, scored_corpus) -> TestClient:
-    tmp_cfg.api.db_url = f"sqlite:///{(tmp_path / 'api.db').as_posix()}"
-    path = artifacts.scored(tmp_cfg, "full")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    scored_corpus.to_parquet(path, index=False)
-
-    store = AnalysisStore(tmp_cfg)
-    store.load()
-    assert store.ready, store.load_error
-
-    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[deps.get_settings] = lambda: tmp_cfg
+    app.dependency_overrides[deps.get_store] = lambda: manager.store
+    app.dependency_overrides[deps.get_instrument] = lambda: manager.instrument()
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+    manager.shutdown()
 
 
-@pytest.fixture
-def product_id(client: TestClient) -> str:
-    response = client.get(f"{PREFIX}/products", params={"page_size": 1, "sort": "review_count"})
-    return response.json()["items"][0]["product_id"]
-
-
-# ---------------------------------------------------------------------------
-# System
-# ---------------------------------------------------------------------------
-
-
-class TestSystem:
-    def test_health_reports_a_loaded_corpus(self, client: TestClient) -> None:
-        body = client.get(f"{PREFIX}/health").json()
-        assert body["status"] == "ok"
-        assert body["corpus_loaded"] is True
-        assert body["reviews"] == 200
-
-    def test_overview(self, client: TestClient) -> None:
-        body = client.get(f"{PREFIX}/overview").json()
-        assert body["reviews"] == 200
-        assert body["products"] > 0
-        assert 0.0 <= body["low_credibility_share"] <= 1.0
-
-    def test_root_and_docs_are_reachable(self, client: TestClient) -> None:
-        assert client.get("/").status_code == 200
-        assert client.get("/openapi.json").status_code == 200
+def wait_for(client: TestClient, run_id: str, timeout: float = 30.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        payload = client.get(f"/api/v1/runs/{run_id}").json()
+        if payload["status"] in ("done", "failed"):
+            return payload
+        time.sleep(0.05)
+    raise AssertionError(f"run {run_id} did not finish within {timeout}s")
 
 
 # ---------------------------------------------------------------------------
-# Products
+# Catalogue and guards
 # ---------------------------------------------------------------------------
 
 
-class TestProducts:
-    def test_listing_is_paginated(self, client: TestClient) -> None:
-        body = client.get(f"{PREFIX}/products", params={"page_size": 2}).json()
-        assert len(body["items"]) <= 2
-        assert body["page"] == 1
-        assert body["total"] >= len(body["items"])
+class TestCatalogue:
+    def test_health_reports_the_instrument(self, client) -> None:
+        payload = client.get("/api/v1/health").json()
+        assert payload["status"] == "ok"
+        assert payload["instrument"]["built"] is True
 
-    def test_listing_carries_review_counts(self, client: TestClient) -> None:
-        items = client.get(f"{PREFIX}/products").json()["items"]
-        assert all(item["review_count"] > 0 for item in items)
-        assert sum(item["review_count"] for item in items) == 200
+    def test_catalogue_shows_families_and_withholds_unlicensed_corpora(self, client, dataset) -> None:
+        payload = client.get("/api/v1/datasets").json()
+        ids = [d["id"] for d in payload["datasets"]]
+        assert dataset.id in ids
+        withheld = {w["id"] for w in payload["withheld"]}
+        assert "amazon_reviews_2023" in withheld, "an unverified licence must withhold the corpus"
+        card = next(d for d in payload["datasets"] if d["id"] == dataset.id)
+        assert {f["family"] for f in card["families"]} == {"linguistic", "behavioural", "temporal", "relational"}
+        assert card["tier"]["level"] in ("high", "moderate", "low")
 
-    def test_sorting_by_manipulation_index(self, client: TestClient) -> None:
-        items = client.get(
-            f"{PREFIX}/products", params={"sort": "manipulation_index", "descending": True}
-        ).json()["items"]
-        deltas = [i["manipulation_index"] for i in items if i["manipulation_index"] is not None]
-        assert deltas == sorted(deltas, reverse=True)
-
-    def test_search_filters(self, client: TestClient) -> None:
-        first = client.get(f"{PREFIX}/products").json()["items"][0]["product_id"]
-        body = client.get(f"{PREFIX}/products", params={"search": first}).json()
-        assert all(first.lower() in i["product_id"].lower() for i in body["items"])
-
-
-# ---------------------------------------------------------------------------
-# The main endpoint
-# ---------------------------------------------------------------------------
-
-
-class TestReport:
-    def test_report_returns_valid_json(self, client: TestClient, product_id: str) -> None:
-        response = client.get(f"{PREFIX}/products/{product_id}/report")
-        assert response.status_code == 200
-        body = response.json()
-
-        assert body["product_id"] == product_id
-        assert body["review_count"] > 0
-        for key in ("naive", "trust_weighted", "manipulation_index", "manipulation_exposure"):
-            assert key in body["sentiment"]
-        assert len(body["sentiment"]["ci_95"]) == 2
-        assert body["sentiment"]["confidence"] in {"high", "medium", "low", "none"}
-        assert body["computed_at"]
-
-    def test_delta_equals_naive_minus_trust(self, client: TestClient, product_id: str) -> None:
-        s = client.get(f"{PREFIX}/products/{product_id}/report").json()["sentiment"]
-        assert s["manipulation_index"] == pytest.approx(s["naive"] - s["trust_weighted"], abs=1e-9)
-
-    def test_confidence_interval_brackets_delta(self, client: TestClient, product_id: str) -> None:
-        s = client.get(f"{PREFIX}/products/{product_id}/report").json()["sentiment"]
-        lo, hi = s["ci_95"]
-        assert lo <= s["manipulation_index"] <= hi
-
-    def test_weights_are_in_the_unit_interval(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/report").json()
-        assert body["weights"]
-        assert all(0.0 <= w <= 1.0 for w in body["weights"])
-        assert sum(b["count"] for b in body["weight_histogram"]) == body["review_count"]
-
-    def test_report_is_cached_then_refreshable(self, client: TestClient, product_id: str) -> None:
-        first = client.get(f"{PREFIX}/products/{product_id}/report").json()
-        cached = client.get(f"{PREFIX}/products/{product_id}/report").json()
-        assert cached["computed_at"] == first["computed_at"]
-
-        refreshed = client.get(
-            f"{PREFIX}/products/{product_id}/report", params={"refresh": True}
-        ).json()
-        assert refreshed["review_count"] == first["review_count"]
-
-    def test_unknown_product_is_404(self, client: TestClient) -> None:
-        response = client.get(f"{PREFIX}/products/NOT_A_PRODUCT/report")
-        assert response.status_code == 404
-        assert "NOT_A_PRODUCT" in response.json()["detail"]
-
-
-# ---------------------------------------------------------------------------
-# Reviews, network, timeline
-# ---------------------------------------------------------------------------
-
-
-class TestReviews:
-    def test_listing_is_paginated_and_scored(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/reviews", params={"page_size": 5}).json()
-        assert len(body["items"]) <= 5
-        for item in body["items"]:
-            assert 0.0 <= item["w"] <= 1.0
-            assert -1.0 <= item["s"] <= 1.0
-            assert item["band"] in {"credible", "uncertain", "doubtful", "low"}
-
-    def test_reviewer_ids_are_pseudonymised(self, client: TestClient, product_id: str, scored_corpus) -> None:
-        """Guardrail §12.6 — no real reviewer identifier may leave the API."""
-        body = client.get(f"{PREFIX}/products/{product_id}/reviews", params={"page_size": 50}).json()
-        real_ids = set(scored_corpus["reviewer_id"].astype(str))
-        for item in body["items"]:
-            assert item["reviewer_ref"].startswith("acct-")
-            assert item["reviewer_ref"] not in real_ids
-
-    def test_max_weight_filter(self, client: TestClient, product_id: str) -> None:
-        body = client.get(
-            f"{PREFIX}/products/{product_id}/reviews", params={"max_weight": 0.4, "page_size": 100}
-        ).json()
-        assert all(item["w"] <= 0.4 for item in body["items"])
-
-    def test_sorting_by_weight(self, client: TestClient, product_id: str) -> None:
-        body = client.get(
-            f"{PREFIX}/products/{product_id}/reviews",
-            params={"sort": "w", "descending": False, "page_size": 100},
-        ).json()
-        weights = [item["w"] for item in body["items"]]
-        assert weights == sorted(weights)
-
-    def test_unknown_product_is_404(self, client: TestClient) -> None:
-        assert client.get(f"{PREFIX}/products/NOPE/reviews").status_code == 404
-
-
-class TestNetwork:
-    def test_returns_nodes_and_edges(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/network").json()
-        assert body["product_id"] == product_id
-        assert body["nodes"]
-
-        node_ids = {n["id"] for n in body["nodes"]}
-        for edge in body["edges"]:
-            assert edge["source"] in node_ids
-            assert edge["target"] in node_ids
-
-    def test_focus_product_is_marked(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/network").json()
-        focused = [n for n in body["nodes"] if n["focus"]]
-        assert len(focused) == 1
-        assert focused[0]["id"] == f"p:{product_id}"
-
-    def test_reviewer_labels_are_pseudonymised(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/network").json()
-        for node in body["nodes"]:
-            if node["kind"] == "reviewer":
-                assert node["label"].startswith("acct-")
-
-
-class TestTimeline:
-    def test_returns_a_daily_series(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/timeline").json()
-        assert body["points"]
-        assert sum(p["review_count"] for p in body["points"]) > 0
-        for point in body["points"]:
-            assert point["date"]
-            assert isinstance(point["in_burst"], bool)
-
-    def test_burst_windows_are_consistent_with_points(self, client: TestClient, product_id: str) -> None:
-        body = client.get(f"{PREFIX}/products/{product_id}/timeline").json()
-        burst_dates = {b["start"] for b in body["burst_windows"]}
-        flagged = {p["date"] for p in body["points"] if p["in_burst"]}
-        assert burst_dates == flagged
-
-
-# ---------------------------------------------------------------------------
-# Ingestion
-# ---------------------------------------------------------------------------
-
-
-class TestIngest:
-    def test_rejects_a_non_csv(self, client: TestClient) -> None:
+    def test_a_withheld_corpus_cannot_be_analysed(self, client) -> None:
         response = client.post(
-            f"{PREFIX}/ingest", files={"file": ("notes.txt", b"hello", "text/plain")}
+            "/api/v1/runs", json={"dataset_id": "amazon_reviews_2023", "slice_id": "All_Beauty", "sample_size": "all"}
         )
-        assert response.status_code == 415
+        assert response.status_code == 403
+        assert "licence" in response.json()["detail"].lower()
 
-    def test_unknown_job_is_404(self, client: TestClient) -> None:
-        assert client.get(f"{PREFIX}/ingest/deadbeef").status_code == 404
+    def test_unknown_dataset_is_a_404(self, client) -> None:
+        response = client.post("/api/v1/runs", json={"dataset_id": "nope", "slice_id": "all", "sample_size": "all"})
+        assert response.status_code == 404
+
+    def test_unknown_family_is_rejected(self, client, dataset) -> None:
+        response = client.post(
+            "/api/v1/runs",
+            json={"dataset_id": dataset.id, "slice_id": "all", "sample_size": "all", "families": ["astrology"]},
+        )
+        assert response.status_code == 422
 
 
 # ---------------------------------------------------------------------------
-# Degraded mode
+# A run, end to end
 # ---------------------------------------------------------------------------
 
 
-def test_endpoints_report_503_without_a_corpus(tmp_cfg, tmp_path) -> None:
-    """A missing corpus must say what to run, not return an empty 200."""
-    tmp_cfg.api.db_url = f"sqlite:///{(tmp_path / 'empty.db').as_posix()}"
-    store = AnalysisStore(tmp_cfg)
-    store.load()
-    assert not store.ready
+class TestRunLifecycle:
+    def start(self, client, dataset, **body) -> str:
+        response = client.post(
+            "/api/v1/runs",
+            json={"dataset_id": dataset.id, "slice_id": "all", "sample_size": "all", **body},
+        )
+        assert response.status_code == 202
+        return response.json()["run_id"]
 
-    app.dependency_overrides[get_store] = lambda: store
-    try:
-        with TestClient(app) as client:
-            health = client.get(f"{PREFIX}/health").json()
-            assert health["status"] == "degraded"
-            assert "pipeline" in (health["message"] or "")
+    def test_run_completes_and_reports(self, client, dataset) -> None:
+        run_id = self.start(client, dataset)
+        assert wait_for(client, run_id)["status"] == "done"
 
-            response = client.get(f"{PREFIX}/products")
-            assert response.status_code == 503
-            assert "pipeline" in response.json()["detail"]
-    finally:
-        app.dependency_overrides.clear()
+        report = client.get(f"/api/v1/runs/{run_id}/report").json()
+        assert report["verdict"]["n"] == 6
+        assert report["dataset"]["licence"] == "CC0-1.0"
+        assert len(report["strip"]) == 6
+        assert report["plan"]["tier"]["level"] in ("high", "moderate", "low")
+        assert report["instrument"]["id"] == StubInstrument.id
+        assert pytest.approx(report["drivers"]["delta"], abs=1e-9) == report["verdict"]["manipulation_index"]
+
+    def test_stages_are_recorded(self, client, dataset, store) -> None:
+        run_id = self.start(client, dataset)
+        wait_for(client, run_id)
+        record = store.get(run_id)
+        assert record.stage == "done"
+        assert record.progress == 1.0
+        assert record.summary["plan_id"].startswith("fs-")
+
+    def test_results_are_refused_until_the_run_finishes(self, client, dataset, store) -> None:
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        response = client.get(f"/api/v1/runs/{record.run_id}/report")
+        assert response.status_code == 409
+
+    def test_reviews_are_paginated_sorted_and_pseudonymised(self, client, dataset) -> None:
+        run_id = self.start(client, dataset)
+        wait_for(client, run_id)
+        page = client.get(f"/api/v1/runs/{run_id}/reviews?size=3&sort=w&order=asc").json()
+        assert page["total"] == 6 and page["pages"] == 2 and len(page["items"]) == 3
+        weights = [item["w"] for item in page["items"]]
+        assert weights == sorted(weights)
+        assert all(item["reviewer_ref"].startswith("acct-") for item in page["items"])
+        assert all("u1" not in str(item["reviewer_ref"]) for item in page["items"])
+
+    def test_a_failed_run_keeps_its_reason(self, client, dataset, tmp_cfg) -> None:
+        """A missing source is reported with what to do about it, not swallowed."""
+        import shutil
+
+        from src.datasets.cache import slice_path
+
+        Path(dataset.options["file"]).unlink()
+        shutil.rmtree(slice_path(tmp_cfg, dataset.id, "all").parent, ignore_errors=True)
+
+        record = wait_for(client, self.start(client, dataset))
+        assert record["status"] == "failed"
+        assert "upload it again" in (record["error"] or "").lower()
+
+
+class TestExports:
+    def test_csv_carries_licence_citation_and_seed(self, client, dataset) -> None:
+        run_id = client.post(
+            "/api/v1/runs", json={"dataset_id": dataset.id, "slice_id": "all", "sample_size": "all"}
+        ).json()["run_id"]
+        wait_for(client, run_id)
+        body = client.get(f"/api/v1/runs/{run_id}/export.csv").text
+        assert "# Licence: CC0-1.0" in body
+        assert "Test corpus, 2026." in body
+        assert "seed" in body
+        assert "reviewer_ref" in body and "u1" not in body
+
+    def test_pdf_is_a_pdf(self, client, dataset) -> None:
+        run_id = client.post(
+            "/api/v1/runs", json={"dataset_id": dataset.id, "slice_id": "all", "sample_size": "all"}
+        ).json()["run_id"]
+        wait_for(client, run_id)
+        response = client.get(f"/api/v1/runs/{run_id}/export.pdf")
+        assert response.status_code == 200
+        assert response.content[:4] == b"%PDF"
+
+
+# ---------------------------------------------------------------------------
+# Comparability (§6.4) — the warning must actually fire
+# ---------------------------------------------------------------------------
+
+
+class TestComparison:
+    def run_with(self, tmp_cfg, store, dataset, instrument) -> str:
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=tmp_cfg.seed)
+        execute(tmp_cfg, store, record.run_id, instrument=instrument)
+        return record.run_id
+
+    def test_same_evidence_compares_cleanly(self, client, tmp_cfg, store, dataset) -> None:
+        a = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
+        b = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
+        payload = client.post("/api/v1/compare", json={"run_ids": [a, b]}).json()
+        assert payload["comparable"] is True
+        assert payload["warnings"] == []
+
+    def test_different_families_raise_the_warning(self, client, tmp_cfg, store, dataset) -> None:
+        """The V6 gate: a mismatched-family comparison must be refused, loudly."""
+        full = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
+        text_only = StubInstrument(tmp_cfg, fields=frozenset())  # no reviewer ids, no timestamps
+        reduced = self.run_with(tmp_cfg, store, dataset, text_only)
+        payload = client.post("/api/v1/compare", json={"run_ids": [full, reduced]}).json()
+
+        assert payload["comparable"] is False
+        assert payload["warnings"], "a mismatched comparison must carry a warning"
+        assert "Different evidence" in payload["warnings"][0]
+        assert [r["comparable"] for r in payload["runs"]] == [True, False]
+
+    def test_a_different_instrument_is_not_comparable(self, client, tmp_cfg, store, dataset) -> None:
+        a = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
+        other = StubInstrument(tmp_cfg)
+        other.id = "inst-test-0002"
+        other.meta["id"] = other.id
+        b = self.run_with(tmp_cfg, store, dataset, other)
+        payload = client.post("/api/v1/compare", json={"run_ids": [a, b]}).json()
+        assert payload["comparable"] is False
+        assert "instrument" in payload["warnings"][0].lower()
+
+    def test_one_run_cannot_be_compared_with_itself_alone(self, client, tmp_cfg, store, dataset) -> None:
+        a = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
+        assert client.post("/api/v1/compare", json={"run_ids": [a]}).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Persistence (§7, V4): a run survives a restart
+# ---------------------------------------------------------------------------
+
+
+class TestPersistence:
+    def test_finished_runs_outlive_the_process(self, tmp_cfg, store, dataset) -> None:
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        execute(tmp_cfg, store, record.run_id, instrument=StubInstrument(tmp_cfg))
+
+        fresh = RunStore.for_config(tmp_cfg)  # a new process would do exactly this
+        again = fresh.get(record.run_id)
+        assert again.status == "done"
+        assert again.summary["delta"] is not None
+        assert (artifacts.run_dir(tmp_cfg, record.run_id) / "report.json").exists()
+
+    def test_an_interrupted_run_is_resumed_at_startup(self, tmp_cfg, store, dataset, monkeypatch) -> None:
+        """The V4 gate: a run left mid-flight by a stopped server finishes after restart."""
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        store.update(record.run_id, status="running", stage="extracting", progress=0.4)
+
+        manager = RunManager(tmp_cfg, RunStore.for_config(tmp_cfg))
+        monkeypatch.setattr(manager, "instrument", lambda: StubInstrument(tmp_cfg))
+        assert manager.resume() == [record.run_id]
+
+        deadline = time.time() + 30
+        while time.time() < deadline and store.get(record.run_id).status not in ("done", "failed"):
+            time.sleep(0.05)
+        manager.shutdown()
+        assert store.get(record.run_id).status == "done"

@@ -1,17 +1,22 @@
-"""Text normalisation and corpus cleaning (BUILD_SPEC §5).
+"""Text normalisation and corpus cleaning.
 
 Rules, in order:
 
 1. Strip HTML tags and unescape entities.
 2. Unicode NFKC.
-3. Convert emoji to ``:shortcode:`` text (never delete them — emoji density is
+3. Convert emoji to ``:shortcode:`` text (never delete them: emoji density is
    itself a stylometric signal).
 4. Collapse repeated whitespace.
 5. **Preserve casing and punctuation.** Lowercasing happens inside the
    individual feature extractors that need it, never here.
-6. Drop reviews with fewer than ``data.min_body_tokens`` tokens.
-7. Deduplicate exact ``(reviewer_id, product_id, body)`` triples, recording the
-   count — repeat submissions are a manipulation signal, not just noise.
+6. Drop rows missing a field the corpus *declares* it has. A field it lacks is
+   left null on every row. It is never grounds for dropping and never filled.
+7. Drop reviews with fewer than ``data.min_body_tokens`` tokens.
+8. Deduplicate exact ``(reviewer_id, product_id, body)`` triples, recording the
+   count: repeat submission is a manipulation signal, not just noise. Without
+   a reviewer id this step is skipped and the skip recorded. Two strangers can
+   both write "very good product", and without an id there is no telling them
+   apart from one person posting twice.
 
 Everything is vectorised over pandas string columns; the regexes are compiled
 once at import.
@@ -23,13 +28,25 @@ import html
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from src.compat import HAS_EMOJI
 from src.logging_conf import get_logger
 
+if TYPE_CHECKING:
+    from src.datasets.base import DatasetCapabilities
+
 log = get_logger(__name__)
+
+#: Governed columns whose absence on a row makes the row unusable, when the
+#: corpus declares it has them.
+_ROW_REQUIRED = {
+    "reviewer_id": "has_reviewer_id",
+    "product_id": "has_product_id",
+    "timestamp": "has_timestamp",
+}
 
 _TAG_RE = re.compile(r"<[^>]{1,200}>")
 _BR_RE = re.compile(r"<\s*br\s*/?\s*>", re.IGNORECASE)
@@ -157,10 +174,15 @@ def clean_series(s: pd.Series) -> pd.Series:
 def normalise(
     df: pd.DataFrame,
     *,
+    capabilities: "DatasetCapabilities | None" = None,
     min_body_tokens: int = 3,
     dedup: bool = True,
 ) -> tuple[pd.DataFrame, NormalisationReport]:
-    """Apply every §5 rule. Returns the cleaned frame and a drop report."""
+    """Apply every rule above. Returns the cleaned frame and a drop report.
+
+    Without `capabilities`, a governed column counts as present if any row has
+    it, which is the same all-or-nothing reading :mod:`src.data.schema` applies.
+    """
     rep = NormalisationReport(rows_in=len(df))
     if df.empty:
         return df, rep
@@ -172,22 +194,26 @@ def normalise(
         title = clean_series(out["title"])
         out["title"] = title.where(title.str.len() > 0, pd.NA)
 
-    # Required fields: drop, never fill.
-    required = ["review_id", "product_id", "reviewer_id", "timestamp"]
-    present = [c for c in required if c in out.columns]
+    def declared(col: str) -> bool:
+        if col not in out.columns:
+            return False
+        if capabilities is not None:
+            return bool(getattr(capabilities, _ROW_REQUIRED[col]))
+        return bool(out[col].notna().any())
+
+    required = ["review_id"] + [c for c in ("reviewer_id", "product_id") if declared(c)]
     before = len(out)
-    out = out.dropna(subset=present)
+    out = out.dropna(subset=required)
     rep.dropped_missing_required = before - len(out)
 
-    if "timestamp" in out.columns:
+    if declared("timestamp"):
         before = len(out)
         out = out[out["timestamp"].notna()]
         rep.dropped_bad_timestamp += before - len(out)
 
-    if "rating" in out.columns:
-        before = len(out)
-        out = out[out["rating"].between(1.0, 5.0, inclusive="both")]
-        rep.dropped_invalid_rating = before - len(out)
+    before = len(out)
+    out = out[out["rating"].between(1.0, 5.0, inclusive="both")]
+    rep.dropped_invalid_rating = before - len(out)
 
     before = len(out)
     n_tokens = out["body"].map(token_count)
@@ -195,14 +221,21 @@ def normalise(
     rep.dropped_short_body = before - len(out)
 
     if dedup and len(out):
-        before = len(out)
-        out = out.drop_duplicates(subset=["reviewer_id", "product_id", "body"], keep="first")
-        rep.dropped_exact_duplicates = before - len(out)
-        if rep.dropped_exact_duplicates:
+        if declared("reviewer_id"):
+            key = ["reviewer_id", "body"] + (["product_id"] if declared("product_id") else [])
+            before = len(out)
+            out = out.drop_duplicates(subset=key, keep="first")
+            rep.dropped_exact_duplicates = before - len(out)
+            if rep.dropped_exact_duplicates:
+                rep.notes.append(
+                    f"{rep.dropped_exact_duplicates} exact (reviewer, product, body) duplicates "
+                    "removed. Repeat submission is itself a manipulation signal and the count "
+                    "is retained here rather than discarded."
+                )
+        else:
             rep.notes.append(
-                f"{rep.dropped_exact_duplicates} exact (reviewer, product, body) duplicates "
-                "removed. Repeat submission is itself a manipulation signal and the count "
-                "is retained here rather than discarded."
+                "Duplicate-text removal skipped: without a reviewer id, identical short reviews "
+                "from different people cannot be told apart from one person posting twice."
             )
         # review_id must stay a primary key even if the source repeats it.
         before = len(out)

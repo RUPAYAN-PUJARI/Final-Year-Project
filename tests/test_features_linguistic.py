@@ -7,7 +7,9 @@ import pandas as pd
 import pytest
 
 from src.data import schema
+from src.features.base import FeatureInputMissing
 from src.features.linguistic import (
+    FEATURES,
     LinguisticExtractor,
     count_syllables,
     flesch_reading_ease,
@@ -26,7 +28,7 @@ def _frame(bodies: list[str], ratings: list[float] | None = None) -> pd.DataFram
                 "body": bodies,
                 "title": [None] * n,
                 "timestamp": pd.date_range("2025-01-01", periods=n, freq="D", tz="UTC"),
-                "source": ["synthetic"] * n,
+                "source": ["fixture"] * n,
                 "is_synthetic": [False] * n,
                 "helpful_votes": [0] * n,
             }
@@ -34,9 +36,15 @@ def _frame(bodies: list[str], ratings: list[float] | None = None) -> pd.DataFram
     )
 
 
+#: Features computed from the text and rating alone, with no model behind them.
+SURFACE = [f for f in FEATURES if f not in {"ling_perplexity", "ling_burstiness", "ling_rating_text_mismatch"}]
+MISMATCH = SURFACE + ["ling_rating_text_mismatch"]
+PERPLEXITY = ["ling_perplexity", "ling_burstiness"]
+
+
 @pytest.fixture
 def extractor(offline_cfg) -> LinguisticExtractor:
-    return LinguisticExtractor(offline_cfg)
+    return LinguisticExtractor(offline_cfg, features=SURFACE)
 
 
 class TestSurfaceFeatures:
@@ -85,18 +93,20 @@ class TestRatingTextMismatch:
     def test_mismatch_is_zero_when_polarity_matches_rating(self, offline_cfg) -> None:
         df = _frame(["Loved it", "Hated it"], ratings=[5.0, 1.0])
         sentiment = pd.DataFrame({"review_id": ["r0", "r1"], "s": [1.0, -1.0]})
-        out = LinguisticExtractor(offline_cfg, sentiment=sentiment).fit_transform(df)
+        out = LinguisticExtractor(offline_cfg, sentiment=sentiment, features=MISMATCH).fit_transform(df)
         assert out["ling_rating_text_mismatch"].tolist() == pytest.approx([0.0, 0.0])
 
     def test_mismatch_is_large_for_a_five_star_pan(self, offline_cfg) -> None:
         df = _frame(["This is genuinely terrible"], ratings=[5.0])
         sentiment = pd.DataFrame({"review_id": ["r0"], "s": [-1.0]})
-        out = LinguisticExtractor(offline_cfg, sentiment=sentiment).fit_transform(df)
+        out = LinguisticExtractor(offline_cfg, sentiment=sentiment, features=MISMATCH).fit_transform(df)
         assert out["ling_rating_text_mismatch"].iloc[0] == pytest.approx(2.0)
 
-    def test_missing_sentiment_is_imputed_not_crashed(self, extractor) -> None:
-        out = extractor.fit_transform(_frame(["Some ordinary review text here"]))
-        assert np.isfinite(out["ling_rating_text_mismatch"]).all()
+    def test_missing_sentiment_is_refused(self, offline_cfg) -> None:
+        """It used to be imputed to a constant; a constant is not a measurement."""
+        ext = LinguisticExtractor(offline_cfg, features=MISMATCH)
+        with pytest.raises(FeatureInputMissing, match="sentiment"):
+            ext.fit_transform(_frame(["Some ordinary review text here"]))
 
 
 class TestPerplexity:
@@ -114,24 +124,23 @@ class TestPerplexity:
 
     def test_cache_values_are_used_when_present(self, offline_cfg) -> None:
         bodies = ["First review body here", "Second review body here"]
-        df = _frame(bodies)
         cache = self._cache(bodies, [3.5, 9.0], [0.2, 0.8])
-
-        out = LinguisticExtractor(offline_cfg, perplexity_cache=cache).fit_transform(df)
-        # use_perplexity is off in offline_cfg, so the cache must be ignored.
-        assert out["ling_perplexity"].nunique() == 1
-
-        offline_cfg.features.use_perplexity = True
-        out = LinguisticExtractor(offline_cfg, perplexity_cache=cache).fit_transform(df)
+        out = LinguisticExtractor(offline_cfg, perplexity_cache=cache, features=PERPLEXITY).fit_transform(_frame(bodies))
         assert out["ling_perplexity"].tolist() == [3.5, 9.0]
         assert out["ling_burstiness"].tolist() == [0.2, 0.8]
 
-    def test_cache_misses_are_imputed(self, offline_cfg) -> None:
-        offline_cfg.features.use_perplexity = True
+    def test_individual_cache_misses_are_imputed(self, offline_cfg) -> None:
         df = _frame(["First body text", "Second body text", "Third body text"])
         cache = self._cache(["First body text"], [4.0], [0.5])
-        out = LinguisticExtractor(offline_cfg, perplexity_cache=cache).fit_transform(df)
-        assert np.isfinite(out[["ling_perplexity", "ling_burstiness"]].to_numpy()).all()
+        ext = LinguisticExtractor(offline_cfg, perplexity_cache=cache, features=PERPLEXITY)
+        out = ext.fit_transform(df)
+        assert np.isfinite(out.to_numpy()).all()
+        assert ext.imputed_counts_["ling_perplexity"] == 2
+
+    def test_an_empty_cache_is_refused_rather_than_imputed_wholesale(self, offline_cfg) -> None:
+        ext = LinguisticExtractor(offline_cfg, perplexity_cache=self._cache([], [], []), features=PERPLEXITY)
+        with pytest.raises(FeatureInputMissing, match="perplexity"):
+            ext.fit_transform(_frame(["Any body text at all"]))
 
 
 class TestHelpers:
@@ -154,8 +163,8 @@ def test_pos_backends_agree_on_direction(offline_cfg) -> None:
     """The heuristic fallback must rank superlative density the same way spaCy does."""
     df = _frame(["Simply the best and finest product", "It arrived Tuesday and fits the shelf"])
 
-    spacy_ext = LinguisticExtractor(offline_cfg)
-    heuristic = LinguisticExtractor(offline_cfg)
+    spacy_ext = LinguisticExtractor(offline_cfg, features=SURFACE)
+    heuristic = LinguisticExtractor(offline_cfg, features=SURFACE)
     heuristic.pos_backend = "heuristic"
 
     a = spacy_ext.fit_transform(df)["ling_superlative_density"]

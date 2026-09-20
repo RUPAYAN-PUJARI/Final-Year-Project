@@ -7,8 +7,10 @@ import pandas as pd
 import pytest
 
 from src.data import schema
-from src.features.behavioural import BehaviouralExtractor
+from src.features.base import FeatureInputMissing
+from src.features.behavioural import FEATURES as BEHAVIOURAL, BehaviouralExtractor
 from src.features.temporal import (
+    FEATURES as TEMPORAL,
     SINGLETON_IAT_MINUTES,
     TemporalExtractor,
     bimodality_coefficient,
@@ -25,7 +27,7 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
         "verified_purchase": True,
         "helpful_votes": 0,
         "product_category": "Electronics",
-        "source": "synthetic",
+        "source": "fixture",
         "is_synthetic": False,
         "label_weak": 0,
     }
@@ -34,6 +36,12 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
     # format="mixed": these cases deliberately mix bare dates with full ISO stamps.
     out["timestamp"] = pd.to_datetime(out["timestamp"], utc=True, format="mixed")
     return schema.coerce(out)
+
+
+#: Everything that does not need review embeddings.
+WITHOUT_EMBEDDINGS = [f for f in BEHAVIOURAL if f != "beh_self_duplicate_ratio"]
+#: These frames use bare dates, so there is no time of day to read.
+DAY_RESOLUTION = [f for f in TEMPORAL if f != "tmp_hour"]
 
 
 class TestBehavioural:
@@ -45,7 +53,7 @@ class TestBehavioural:
                 {"reviewer_id": "lone", "product_id": "p1", "rating": 3.0, "timestamp": "2025-01-03"},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
+        out = BehaviouralExtractor(offline_cfg, features=WITHOUT_EMBEDDINGS).fit_transform(df)
         assert out["beh_reviewer_review_count"].tolist() == [2.0, 2.0, 1.0]
         assert out["beh_is_singleton"].tolist() == [0.0, 0.0, 1.0]
 
@@ -60,7 +68,7 @@ class TestBehavioural:
                 {"reviewer_id": "slow", "product_id": "p2", "rating": 4.0, "timestamp": "2025-06-01"},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
+        out = BehaviouralExtractor(offline_cfg, features=WITHOUT_EMBEDDINGS).fit_transform(df)
         assert out["beh_reviewer_max_per_day"].tolist() == [3.0, 3.0, 3.0, 1.0, 1.0]
 
     def test_five_star_ratio_and_rating_std(self, offline_cfg) -> None:
@@ -72,7 +80,7 @@ class TestBehavioural:
                 {"reviewer_id": "real", "product_id": "p2", "rating": 2.0, "timestamp": "2025-02-01"},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
+        out = BehaviouralExtractor(offline_cfg, features=WITHOUT_EMBEDDINGS).fit_transform(df)
         assert out["beh_reviewer_five_star_ratio"].tolist() == [1.0, 1.0, 0.5, 0.5]
         assert out["beh_reviewer_rating_std"].iloc[0] == 0.0
         assert out["beh_reviewer_rating_std"].iloc[2] > 0
@@ -84,7 +92,7 @@ class TestBehavioural:
                 {"reviewer_id": "b", "product_id": "p1", "rating": 4.0, "timestamp": "2025-01-11"},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
+        out = BehaviouralExtractor(offline_cfg, features=WITHOUT_EMBEDDINGS).fit_transform(df)
         assert out["beh_days_after_first_review"].tolist() == [0.0, 10.0]
 
     def test_category_breadth(self, offline_cfg) -> None:
@@ -98,22 +106,34 @@ class TestBehavioural:
                  "product_category": "Electronics"},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
+        out = BehaviouralExtractor(offline_cfg, features=WITHOUT_EMBEDDINGS).fit_transform(df)
         assert out["beh_category_breadth"].tolist() == [2.0, 2.0, 1.0]
 
-    def test_unverified_purchase_is_zero(self, offline_cfg) -> None:
+    def test_verified_flag_is_passed_through(self, offline_cfg) -> None:
         df = _frame(
             [
                 {"reviewer_id": "a", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01",
                  "verified_purchase": False},
-                {"reviewer_id": "b", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01",
-                 "verified_purchase": None},
                 {"reviewer_id": "c", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01",
                  "verified_purchase": True},
             ]
         )
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
-        assert out["beh_verified_purchase"].tolist() == [0.0, 0.0, 1.0]
+        out = BehaviouralExtractor(offline_cfg, features=["beh_verified_purchase"]).fit_transform(df)
+        assert out["beh_verified_purchase"].tolist() == [0.0, 1.0]
+
+    def test_a_missing_flag_is_not_read_as_unverified(self, offline_cfg) -> None:
+        """v1 filled an unknown flag with False, so every review in a corpus that
+        never recorded verification read as an unverified purchase."""
+        df = _frame(
+            [
+                {"reviewer_id": "a", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01",
+                 "verified_purchase": None},
+                {"reviewer_id": "b", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01",
+                 "verified_purchase": True},
+            ]
+        )
+        with pytest.raises(FeatureInputMissing, match="verified_purchase"):
+            BehaviouralExtractor(offline_cfg, features=["beh_verified_purchase"]).fit_transform(df)
 
     def test_self_duplicate_ratio_detects_recycled_copy(self, offline_cfg) -> None:
         df = _frame(
@@ -133,10 +153,11 @@ class TestBehavioural:
         assert out["beh_self_duplicate_ratio"].iloc[0] == 1.0
         assert out["beh_self_duplicate_ratio"].iloc[2] == 0.0
 
-    def test_missing_embeddings_are_imputed_not_crashed(self, offline_cfg) -> None:
+    def test_self_duplication_without_embeddings_is_refused(self, offline_cfg) -> None:
+        """It used to be imputed to a constant; a constant is not a measurement."""
         df = _frame([{"reviewer_id": "a", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-01"}])
-        out = BehaviouralExtractor(offline_cfg).fit_transform(df)
-        assert np.isfinite(out["beh_self_duplicate_ratio"]).all()
+        with pytest.raises(FeatureInputMissing, match="embeddings"):
+            BehaviouralExtractor(offline_cfg, features=["beh_self_duplicate_ratio"]).fit_transform(df)
 
 
 class TestTemporal:
@@ -148,7 +169,7 @@ class TestTemporal:
                 {"reviewer_id": "solo", "product_id": "p1", "rating": 4.0, "timestamp": "2025-01-01T09:00Z"},
             ]
         )
-        out = TemporalExtractor(offline_cfg).fit_transform(df)
+        out = TemporalExtractor(offline_cfg, features=DAY_RESOLUTION).fit_transform(df)
         assert out["tmp_reviewer_min_iat"].iloc[0] == pytest.approx(5.0)
         assert out["tmp_reviewer_min_iat"].iloc[2] == SINGLETON_IAT_MINUTES
 
@@ -156,9 +177,14 @@ class TestTemporal:
         df = _frame(
             [{"reviewer_id": "a", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-06T14:30Z"}]
         )
-        out = TemporalExtractor(offline_cfg).fit_transform(df)
+        out = TemporalExtractor(offline_cfg, features=TEMPORAL).fit_transform(df)
         assert out["tmp_dow"].iloc[0] == 0.0  # 2025-01-06 is a Monday
         assert out["tmp_hour"].iloc[0] == 14.0
+
+    def test_hour_is_refused_on_day_resolution_timestamps(self, offline_cfg) -> None:
+        df = _frame([{"reviewer_id": "a", "product_id": "p1", "rating": 5.0, "timestamp": "2025-01-06"}])
+        with pytest.raises(FeatureInputMissing, match="midnight"):
+            TemporalExtractor(offline_cfg, features=["tmp_hour"]).fit_transform(df)
 
     def test_burst_flag_fires_on_an_injected_spike(self, offline_cfg) -> None:
         """A quiet trickle for a year, then 80 reviews in two days."""
@@ -172,7 +198,7 @@ class TestTemporal:
              "timestamp": pd.Timestamp("2025-02-01", tz="UTC") + pd.Timedelta(hours=i)}
             for i in range(80)
         ]
-        out = TemporalExtractor(offline_cfg).fit_transform(_frame(rows))
+        out = TemporalExtractor(offline_cfg, features=DAY_RESOLUTION).fit_transform(_frame(rows))
         assert out["tmp_in_burst"].iloc[180:].sum() > 0
         assert out["tmp_arrival_zscore"].iloc[180:].max() > 3.0
 
@@ -182,7 +208,7 @@ class TestTemporal:
              "timestamp": pd.Timestamp("2024-01-01", tz="UTC") + pd.Timedelta(days=i)}
             for i in range(365)
         ]
-        out = TemporalExtractor(offline_cfg).fit_transform(_frame(rows))
+        out = TemporalExtractor(offline_cfg, features=DAY_RESOLUTION).fit_transform(_frame(rows))
         assert out["tmp_in_burst"].sum() == 0
 
 

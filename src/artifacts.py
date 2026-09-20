@@ -1,8 +1,6 @@
 """Canonical artefact locations.
 
-Every stage reads and writes through this module so that a path is defined once
-and the ablation can namespace its outputs by feature-family slug without any
-stage hardcoding a filename.
+Every stage reads and writes through this module so a path is defined once.
 """
 
 from __future__ import annotations
@@ -11,60 +9,41 @@ from pathlib import Path
 
 from src.config import Config
 
-# --- interim / processed corpora -------------------------------------------
+# --- the instrument ----------------------------------------------------------
 
 
-def corpus(cfg: Config) -> Path:
-    """Normalised corpus with the `split` column attached."""
-    return cfg.paths.processed / "corpus.parquet"
+def instrument_dir(cfg: Config) -> Path:
+    return cfg.paths.models / "instrument"
 
 
-def features(cfg: Config, split: str, slug: str = "full") -> Path:
-    """Feature matrix for one split under one feature-family configuration."""
-    return cfg.paths.processed / f"features_{split}__{slug}.parquet"
+def reference_corpus(cfg: Config) -> Path:
+    """The instrument's training corpus: sample, injected rows, splits, labels, `s`."""
+    return cfg.paths.processed / "reference_corpus.parquet"
 
 
-def embeddings(cfg: Config) -> Path:
-    return cfg.paths.processed / "embeddings.npy"
-
-
-def embedding_ids(cfg: Config) -> Path:
-    return cfg.paths.processed / "embedding_ids.parquet"
+def reference_features(cfg: Config) -> Path:
+    """Every feature the reference corpus supports, over every reference review."""
+    return cfg.paths.processed / "reference_features.parquet"
 
 
 def perplexity_cache(cfg: Config) -> Path:
+    """Keyed by text, so shared by every corpus."""
     return cfg.paths.processed / "perplexity_cache.parquet"
 
 
-def sentiment_scores(cfg: Config) -> Path:
-    return cfg.paths.processed / "sentiment.parquet"
+def embedding_cache(cfg: Config, scope: str) -> Path:
+    """Keyed by text; one file per corpus keeps each small."""
+    return cfg.paths.processed / "embeddings" / f"{scope}.npz"
 
 
-def scored(cfg: Config, slug: str = "full") -> Path:
-    """Per-review sentiment `s` and credibility weight `w` — the API's input."""
-    return cfg.paths.processed / f"scored__{slug}.parquet"
+# --- runs --------------------------------------------------------------------
 
 
-# --- models ----------------------------------------------------------------
+def run_dir(cfg: Config, run_id: str) -> Path:
+    return cfg.paths.runs / run_id
 
 
-def sentiment_model(cfg: Config) -> Path:
-    return cfg.paths.models / "sentiment"
-
-
-def credibility_tabular(cfg: Config, slug: str = "full") -> Path:
-    return cfg.paths.models / f"credibility_tabular__{slug}.joblib"
-
-
-def credibility_text(cfg: Config) -> Path:
-    return cfg.paths.models / "credibility_text"
-
-
-def fusion(cfg: Config, slug: str = "full") -> Path:
-    return cfg.paths.models / f"fusion__{slug}.joblib"
-
-
-# --- reports ---------------------------------------------------------------
+# --- reports -----------------------------------------------------------------
 
 
 def table(cfg: Config, name: str) -> Path:

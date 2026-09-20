@@ -51,6 +51,7 @@ HAS_TORCH = has("torch")
 HAS_TRANSFORMERS = has("transformers")
 HAS_SENTENCE_TRANSFORMERS = has("sentence_transformers")
 HAS_SPACY = has("spacy")
+HAS_PANDERA = has("pandera")
 HAS_VADER = has("vaderSentiment")
 HAS_NLTK = has("nltk")
 HAS_TEXTBLOB = has("textblob")
@@ -73,6 +74,7 @@ def capabilities() -> list[Capability]:
         Capability("transformers", HAS_TRANSFORMERS, "perplexity + transformer backends disabled"),
         Capability("sentence-transformers", HAS_SENTENCE_TRANSFORMERS, "TF-IDF + TruncatedSVD embeddings"),
         Capability("spacy", HAS_SPACY, "regex/suffix POS heuristics"),
+        Capability("pandera", HAS_PANDERA, "built-in schema validator"),
         Capability("vaderSentiment", HAS_VADER, "nltk vader lexicon"),
         Capability("textblob", HAS_TEXTBLOB, "baseline reported as unavailable"),
         Capability("emoji", HAS_EMOJI, "built-in shortcode table"),

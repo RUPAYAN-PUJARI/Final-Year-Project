@@ -1,17 +1,15 @@
-"""Shared dependencies.
-
-The analysis store is a process-level singleton: loading the scored corpus takes
-a second or two and every request reads the same immutable frame.
-"""
+"""Shared dependencies: one config, one run store, one run manager per process."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 
-from fastapi import Depends, HTTPException, status
+from fastapi import HTTPException, status
 
-from src.api.store import AnalysisStore
 from src.config import Config, get_config
+from src.instrument import Instrument, InstrumentMissing
+from src.runs.executor import RunManager
+from src.runs.store import RunStore
 
 
 @lru_cache(maxsize=1)
@@ -20,24 +18,18 @@ def get_settings() -> Config:
 
 
 @lru_cache(maxsize=1)
-def _store() -> AnalysisStore:
-    store = AnalysisStore(get_settings())
-    store.load()
-    return store
+def get_store() -> RunStore:
+    return RunStore.for_config(get_settings())
 
 
-def get_store() -> AnalysisStore:
-    return _store()
+@lru_cache(maxsize=1)
+def get_manager() -> RunManager:
+    return RunManager(get_settings(), get_store())
 
 
-def get_ready_store(store: AnalysisStore = Depends(get_store)) -> AnalysisStore:
-    """Store guaranteed to hold a corpus, or a 503 explaining what to run."""
-    if not store.ready:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                store.load_error
-                or "No scored corpus is loaded. Run `python -m src.cli pipeline`, then restart the API."
-            ),
-        )
-    return store
+def get_instrument() -> Instrument:
+    """The instrument, or a 503 naming the command that builds it."""
+    try:
+        return get_manager().instrument()
+    except InstrumentMissing as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc

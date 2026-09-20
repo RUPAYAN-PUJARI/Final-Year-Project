@@ -21,7 +21,7 @@ import pandas as pd
 
 from src.compat import HAS_SPACY
 from src.config import Config
-from src.features.base import FeatureExtractor, safe_divide
+from src.features.base import FeatureExtractor, FeatureInputMissing, safe_divide
 from src.logging_conf import get_logger, timed
 
 log = get_logger(__name__)
@@ -107,14 +107,21 @@ def flesch_reading_ease(n_words: int, n_sentences: int, n_syllables: int) -> flo
 class LinguisticExtractor(FeatureExtractor):
     family = "linguistic"
     feature_names = FEATURES
+    # Everything else reads only the text and the rating, which every corpus has.
+    requirements = {
+        "ling_perplexity": ("perplexity_model",),
+        "ling_burstiness": ("perplexity_model",),
+        "ling_rating_text_mismatch": ("sentiment",),
+    }
 
     def __init__(
         self,
         cfg: Config,
         perplexity_cache: pd.DataFrame | None = None,
         sentiment: pd.DataFrame | None = None,
+        features: list[str] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(features)
         self.cfg = cfg
         self.perplexity_cache = perplexity_cache
         #: review_id -> s, used by ling_rating_text_mismatch
@@ -217,29 +224,33 @@ class LinguisticExtractor(FeatureExtractor):
             n_caps[i] = len(_CAPS_RE.findall(text))
             n_exclaim[i] = text.count("!")
 
-        with timed(log, f"linguistic POS [{self.pos_backend}]") as meta:
-            superlatives, concrete = self._pos_counts(texts)
-            meta["n"] = n
-
         out = pd.DataFrame(index=range(n))
+        if self.wants_any("ling_specificity", "ling_superlative_density"):
+            with timed(log, f"linguistic POS [{self.pos_backend}]") as meta:
+                superlatives, concrete = self._pos_counts(texts)
+                meta["n"] = n
+            if self.wants("ling_specificity"):
+                out["ling_specificity"] = safe_divide(concrete + n_numerals + n_units, n_tokens)
+            if self.wants("ling_superlative_density"):
+                out["ling_superlative_density"] = safe_divide(superlatives, n_tokens)
+
         out["ling_length_tokens"] = n_tokens
         out["ling_type_token_ratio"] = safe_divide(n_types, n_tokens)
         out["ling_avg_sentence_len"] = safe_divide(n_tokens, n_sentences)
         out["ling_first_person_ratio"] = safe_divide(n_first_person, n_tokens)
-        out["ling_specificity"] = safe_divide(concrete + n_numerals + n_units, n_tokens)
-        out["ling_superlative_density"] = safe_divide(superlatives, n_tokens)
         out["ling_exclamation_ratio"] = safe_divide(n_exclaim, n_sentences)
         out["ling_caps_ratio"] = safe_divide(n_caps, n_tokens)
         out["ling_readability"] = [
             flesch_reading_ease(int(w), int(s), int(y))
             for w, s, y in zip(n_tokens, n_sentences, n_syllables)
         ]
-
-        out["ling_rating_text_mismatch"] = self._mismatch(df)
-        perp = self._perplexity(df)
-        out["ling_perplexity"] = perp["ling_perplexity"].to_numpy()
-        out["ling_burstiness"] = perp["ling_burstiness"].to_numpy()
-        return out
+        if self.wants("ling_rating_text_mismatch"):
+            out["ling_rating_text_mismatch"] = self._mismatch(df)
+        if self.wants_any("ling_perplexity", "ling_burstiness"):
+            perp = self._perplexity(df)
+            out["ling_perplexity"] = perp["ling_perplexity"].to_numpy()
+            out["ling_burstiness"] = perp["ling_burstiness"].to_numpy()
+        return out[self.active]
 
     def _mismatch(self, df: pd.DataFrame) -> np.ndarray:
         """|rating mapped to [-1,1] − predicted polarity|.
@@ -249,21 +260,19 @@ class LinguisticExtractor(FeatureExtractor):
         """
         rating_norm = (pd.to_numeric(df["rating"], errors="coerce").to_numpy() - 3.0) / 2.0
         if self.sentiment is None:
-            return np.full(len(df), np.nan)
+            raise FeatureInputMissing(
+                "linguistic: ling_rating_text_mismatch needs sentiment scores and none were supplied"
+            )
         polarity = self.sentiment.reindex(df["review_id"].to_numpy()).to_numpy(dtype="float64")
         return np.abs(rating_norm - polarity)
 
     def _perplexity(self, df: pd.DataFrame) -> pd.DataFrame:
         from src.features import perplexity as pp
 
-        if not self.cfg.features.use_perplexity:
-            return pd.DataFrame({c: np.full(len(df), np.nan) for c in pp.COLUMNS})
-        cache = self.perplexity_cache
-        if cache is None:
-            cache = pp.load_cache(self.cfg)
+        cache = self.perplexity_cache if self.perplexity_cache is not None else pp.load_cache(self.cfg)
         if cache.empty:
-            log.warning(
-                "perplexity cache is empty; ling_perplexity and ling_burstiness will be imputed. "
-                "Warm it with `python -m src.features.perplexity`."
+            raise FeatureInputMissing(
+                "linguistic: ling_perplexity and ling_burstiness were requested but the perplexity "
+                "cache is empty. Either warm it or let the feature plan skip them."
             )
         return pp.lookup(cache, df["body"])

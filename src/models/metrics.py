@@ -143,15 +143,3 @@ def evaluate_binary(
         n=int(y_true.size),
         positive_rate=float(y_true.mean()) if y_true.size else float("nan"),
     )
-
-
-def best_f1_threshold(y_true: np.ndarray, p: np.ndarray, steps: int = 101) -> tuple[float, float]:
-    """Threshold maximising F1. Chosen on calibration data, never on test."""
-    y_true = np.asarray(y_true, dtype="int64")
-    p = np.asarray(p, dtype="float64")
-    best_t, best_f1 = 0.5, -1.0
-    for t in np.linspace(0.01, 0.99, steps):
-        score = f1_score(y_true, (p >= t).astype("int64"), zero_division=0)
-        if score > best_f1:
-            best_t, best_f1 = float(t), float(score)
-    return best_t, best_f1

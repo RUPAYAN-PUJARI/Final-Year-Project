@@ -14,6 +14,13 @@
   makes it legible: when red appears anywhere in this interface, the reader
   already knows what it is telling them.
 
+  System state that is *not* credibility loss — a run that failed, a request
+  that errored, evidence a corpus cannot supply, two runs that must not be
+  ranked against each other — uses `--color-alert` instead. It is a caution
+  hue, deliberately unlike the signal red, because "this measurement is
+  weak or unsafe to read" is a different statement from "these reviews are
+  not credible", and conflating them would cost the signal colour its meaning.
+
   Everything else is graphite. Naive versus trust-weighted sentiment is drawn as
   mid-grey versus ink, not as two hues, because the contrast between them is a
   difference in *authority*, not in category.
@@ -32,8 +39,9 @@
 
   /* Reserved: credibility loss. Nothing else. */
   --color-signal: #c8322a;
-  --color-signal-soft: #f3d9d6;
-  --color-signal-ink: #8f221c;
+
+  /* Caution: failures, errors, missing evidence, incomparable runs. */
+  --color-alert: #8a5a06;
 
   --font-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
   --font-sans: 'Inter', 'Segoe UI', system-ui, sans-serif;
@@ -59,8 +67,7 @@
   --color-rule: #262b33;
   --color-rule-soft: #1e232a;
   --color-signal: #ff6b5e;
-  --color-signal-soft: #3a1c19;
-  --color-signal-ink: #ff9187;
+  --color-alert: #e0ab4a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -76,8 +83,7 @@
     --color-rule: #262b33;
     --color-rule-soft: #1e232a;
     --color-signal: #ff6b5e;
-    --color-signal-soft: #3a1c19;
-    --color-signal-ink: #ff9187;
+    --color-alert: #e0ab4a;
   }
 }
 

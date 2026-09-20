@@ -102,28 +102,43 @@ def arrival_zscores(days: pd.Series) -> pd.Series:
 class TemporalExtractor(FeatureExtractor):
     family = "temporal"
     feature_names = FEATURES
+    requirements = {
+        "tmp_arrival_zscore": ("product_id", "timestamp"),
+        "tmp_in_burst": ("product_id", "timestamp"),
+        "tmp_rating_entropy": ("product_id",),
+        "tmp_bimodality": ("product_id",),
+        "tmp_reviewer_min_iat": ("reviewer_id", "timestamp"),
+        "tmp_dow": ("timestamp",),
+        "tmp_hour": ("time_of_day",),
+    }
 
-    def __init__(self, cfg: Config) -> None:
-        super().__init__()
+    def __init__(self, cfg: Config, features: list[str] | None = None) -> None:
+        super().__init__(features)
         self.cfg = cfg
 
     def _compute(self, df: pd.DataFrame) -> pd.DataFrame:
-        work = df[["review_id", "product_id", "reviewer_id", "rating", "timestamp"]].copy()
-        work["day"] = work["timestamp"].dt.floor("D")
-
+        work = df.reset_index(drop=True)
         out = pd.DataFrame(index=range(len(work)))
-        out["tmp_dow"] = work["timestamp"].dt.dayofweek.astype("float64").to_numpy()
-        out["tmp_hour"] = work["timestamp"].dt.hour.astype("float64").to_numpy()
 
-        z = self._arrival(work)
-        out["tmp_arrival_zscore"] = z
-        out["tmp_in_burst"] = (z > BURST_Z).astype("float64")
-
-        entropy, bimodality = self._rating_shape(work)
-        out["tmp_rating_entropy"] = entropy
-        out["tmp_bimodality"] = bimodality
-        out["tmp_reviewer_min_iat"] = self._min_iat(work)
-        return out
+        if self.wants("tmp_dow"):
+            out["tmp_dow"] = work["timestamp"].dt.dayofweek.astype("float64").to_numpy()
+        if self.wants("tmp_hour"):
+            out["tmp_hour"] = work["timestamp"].dt.hour.astype("float64").to_numpy()
+        if self.wants_any("tmp_arrival_zscore", "tmp_in_burst"):
+            z = self._arrival(work.assign(day=work["timestamp"].dt.floor("D")))
+            if self.wants("tmp_arrival_zscore"):
+                out["tmp_arrival_zscore"] = z
+            if self.wants("tmp_in_burst"):
+                out["tmp_in_burst"] = (z > BURST_Z).astype("float64")
+        if self.wants_any("tmp_rating_entropy", "tmp_bimodality"):
+            entropy, bimodality = self._rating_shape(work)
+            if self.wants("tmp_rating_entropy"):
+                out["tmp_rating_entropy"] = entropy
+            if self.wants("tmp_bimodality"):
+                out["tmp_bimodality"] = bimodality
+        if self.wants("tmp_reviewer_min_iat"):
+            out["tmp_reviewer_min_iat"] = self._min_iat(work)
+        return out[self.active]
 
     def _arrival(self, work: pd.DataFrame) -> np.ndarray:
         out = np.zeros(len(work), dtype="float64")

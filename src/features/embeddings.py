@@ -1,30 +1,35 @@
-"""Review embeddings, cached to disk (BUILD_SPEC §7.2.4).
+"""Review embeddings (BUILD_SPEC §7.2.4).
 
-Used by the relational family for near-duplicate detection and by
-``beh_self_duplicate_ratio``. Vectors are L2-normalised on the way out, so a
-cosine similarity is a plain inner product and FAISS ``IndexFlatIP`` is exact.
+Used for near-duplicate detection (``rel_max_cosine``, ``rel_dup_cluster_size``)
+and for ``beh_self_duplicate_ratio``. Vectors are L2-normalised on the way out,
+so cosine similarity is a plain inner product and FAISS ``IndexFlatIP`` is
+exact.
 
 Backends
 --------
 
 ``sentence-transformers`` (default)
-    ``all-MiniLM-L6-v2`` — 384 dimensions, no fitting, so no train/test
-    question arises.
-
+    ``all-MiniLM-L6-v2``: 384 dimensions and no fitting, so an embedding is a
+    pure function of the text. It is cached by a hash of the text, like
+    perplexity, and a cache is only ever appended to.
 TF-IDF + TruncatedSVD (fallback)
-    Fitted on the **training split only**, as guardrail §12.2 requires, then
-    applied to the whole corpus.
+    Fitted on the frame being embedded (its training split when it has one,
+    guardrail §12.2). Fitted vectors depend on the corpus, so they are never
+    cached across corpora.
 
-The matrix is cached to ``data/processed/embeddings.npy`` with its ids
-alongside; a rerun re-embeds only reviews it has not seen.
+The backend is part of the instrument. A model trained on one embedding space
+cannot read similarities from another, so a requested backend that fails
+raises instead of quietly falling back.
 """
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
-from src import artifacts
 from src.compat import HAS_SENTENCE_TRANSFORMERS
 from src.config import Config
 from src.logging_conf import get_logger, timed
@@ -37,10 +42,10 @@ def _normalise(matrix: np.ndarray) -> np.ndarray:
     return matrix / np.maximum(norms, 1e-12)
 
 
-def _embed_sentence_transformers(cfg: Config, texts: list[str]) -> np.ndarray:  # pragma: no cover
+def _embed_sentence_transformers(cfg: Config, texts: list[str], model_id: str) -> np.ndarray:
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(cfg.models.embedding_model)
+    model = SentenceTransformer(model_id)
     vectors = model.encode(
         texts,
         batch_size=cfg.features.embedding_batch_size,
@@ -69,47 +74,62 @@ def _embed_tfidf_svd(cfg: Config, texts: list[str], fit_mask: np.ndarray) -> np.
     return _normalise(svd.transform(matrix).astype("float32"))
 
 
-def compute(cfg: Config, df: pd.DataFrame, use_cache: bool = True) -> tuple[np.ndarray, pd.Index]:
-    """Return (embeddings, review_id index) aligned to `df`'s row order."""
-    ids = pd.Index(df["review_id"].to_numpy(), name="review_id")
+TFIDF_BACKEND = "tfidf+svd"
 
-    if use_cache:
-        cached = _load_cache(cfg)
-        if cached is not None:
-            matrix, cached_ids = cached
-            if ids.isin(cached_ids).all():
-                positions = cached_ids.get_indexer(ids)
-                log.info("embeddings: cache hit for all %d reviews", len(ids))
-                return matrix[positions], ids
-            log.info("embeddings: cache holds %d of %d reviews, recomputing", int(ids.isin(cached_ids).sum()), len(ids))
 
-    texts = (
+def default_backend(cfg: Config) -> str:
+    return cfg.models.embedding_model if HAS_SENTENCE_TRANSFORMERS else TFIDF_BACKEND
+
+
+def _texts(df: pd.DataFrame) -> list[str]:
+    return (
         df["title"].astype("string").fillna("") + ". " + df["body"].astype("string").fillna("")
     ).str.strip(". ").tolist()
 
-    with timed(log, "embeddings") as meta:
-        if HAS_SENTENCE_TRANSFORMERS:
-            try:
-                matrix = _embed_sentence_transformers(cfg, texts)
-                meta["backend"] = cfg.models.embedding_model
-            except Exception as exc:  # pragma: no cover - offline/cache miss
-                log.warning(
-                    "sentence-transformers unavailable at runtime (%s); using TF-IDF+SVD embeddings",
-                    type(exc).__name__,
-                )
-                fit_mask = _train_mask(df)
-                matrix = _embed_tfidf_svd(cfg, texts, fit_mask)
-                meta["backend"] = "tfidf+svd"
-        else:
-            fit_mask = _train_mask(df)
-            matrix = _embed_tfidf_svd(cfg, texts, fit_mask)
-            meta["backend"] = "tfidf+svd"
-        meta["n"] = len(texts)
-        meta["dim"] = matrix.shape[1]
 
-    if use_cache:
-        _save_cache(cfg, matrix, ids)
-    return matrix, ids
+def text_keys(texts: list[str]) -> np.ndarray:
+    return np.array([hashlib.blake2b(t.encode("utf-8"), digest_size=12).hexdigest() for t in texts])
+
+
+def compute(
+    cfg: Config,
+    df: pd.DataFrame,
+    *,
+    cache_path: Path | None = None,
+    backend: str | None = None,
+) -> tuple[np.ndarray, pd.Index]:
+    """Return (embeddings, review_id index) aligned to `df`'s row order."""
+    backend = backend or default_backend(cfg)
+    ids = pd.Index(df["review_id"].to_numpy(), name="review_id")
+    texts = _texts(df)
+
+    if backend == TFIDF_BACKEND:
+        with timed(log, "embeddings [tfidf+svd]") as meta:
+            matrix = _embed_tfidf_svd(cfg, texts, _train_mask(df))
+            meta["n"] = len(texts)
+        return matrix, ids
+
+    if not texts:
+        return np.zeros((0, 0), dtype="float32"), ids
+    keys = text_keys(texts)
+    cached_keys, cached = _load_cache(cache_path)
+    known = pd.Index(cached_keys)
+    todo = pd.Index(keys).unique().difference(known)
+    if len(todo):
+        first_text = dict(zip(keys, texts))
+        with timed(log, f"embeddings [{backend}]") as meta:
+            fresh = _embed_sentence_transformers(cfg, [first_text[k] for k in todo], backend)
+            meta["n"] = len(todo)
+            meta["cached"] = len(keys) - len(todo)
+        cached_keys = np.concatenate([cached_keys, todo.to_numpy()])
+        cached = fresh if cached is None else np.vstack([cached, fresh])
+        if cache_path is not None:
+            _save_cache(cache_path, cached_keys, cached)
+    else:
+        log.info("embeddings: cache hit for all %d reviews", len(keys))
+
+    positions = pd.Index(cached_keys).get_indexer(keys)
+    return cached[positions], ids
 
 
 def _train_mask(df: pd.DataFrame) -> np.ndarray:
@@ -119,25 +139,16 @@ def _train_mask(df: pd.DataFrame) -> np.ndarray:
     return np.ones(len(df), dtype=bool)
 
 
-def _load_cache(cfg: Config) -> tuple[np.ndarray, pd.Index] | None:
-    mat_path = artifacts.embeddings(cfg)
-    id_path = artifacts.embedding_ids(cfg)
-    if not (mat_path.exists() and id_path.exists()):
-        return None
-    try:
-        matrix = np.load(mat_path)
-        ids = pd.Index(pd.read_parquet(id_path)["review_id"].to_numpy(), name="review_id")
-    except Exception as exc:  # pragma: no cover
-        log.warning("embeddings: cache unreadable (%s); recomputing", type(exc).__name__)
-        return None
-    if len(ids) != len(matrix):
-        log.warning("embeddings: cache length mismatch; recomputing")
-        return None
-    return matrix, ids
+def _load_cache(path: Path | None) -> tuple[np.ndarray, np.ndarray | None]:
+    if path is None or not path.exists():
+        return np.array([], dtype=object), None
+    with np.load(path, allow_pickle=False) as data:
+        return data["keys"].astype(object), data["vectors"]
 
 
-def _save_cache(cfg: Config, matrix: np.ndarray, ids: pd.Index) -> None:
-    artifacts.embeddings(cfg).parent.mkdir(parents=True, exist_ok=True)
-    np.save(artifacts.embeddings(cfg), matrix)
-    pd.DataFrame({"review_id": ids.to_numpy()}).to_parquet(artifacts.embedding_ids(cfg), index=False)
-    log.info("embeddings: cached %s -> %s", matrix.shape, artifacts.embeddings(cfg))
+def _save_cache(path: Path, keys: np.ndarray, vectors: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez(tmp, keys=keys.astype(str), vectors=vectors.astype("float32"))
+    tmp.replace(path)
+    log.info("embeddings: cached %s -> %s", vectors.shape, path)
