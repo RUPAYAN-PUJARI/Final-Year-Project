@@ -195,6 +195,119 @@ def _print_verdict(report: dict) -> None:
 
 
 @app.command()
+def find(
+    query: str = typer.Argument(..., help="StoreProduct name to look for, e.g. 'powerbank'."),
+    take: int = typer.Option(0, "--take", help="Fetch the Nth match (1-based). 0 lists them."),
+    all_matches: bool = typer.Option(False, "--all", help="Fetch every match, as one corpus."),
+    max_reviews: int = typer.Option(None, "--max-reviews", help="Cap per product."),
+    refresh: bool = typer.Option(False, "--refresh", help="Re-read the storefront catalogues."),
+) -> None:
+    """Search the storefronts for a product, then pull its reviews into a corpus.
+
+    With neither `--take` nor `--all` this only lists what it found, so you can
+    see what you are about to fetch before fetching it. The corpus it writes is
+    registered exactly like an upload, and `audit` runs on it unchanged.
+    """
+    from src.scraping.ingest import product_to_dataset
+    from src.scraping.storefronts import search as storefront_search
+
+    cfg = get_config()
+    if not cfg.scraping.active_storefronts:
+        raise typer.BadParameter(
+            "no storefronts configured; add them under scraping.storefronts in config/config.yaml"
+        )
+
+    result = storefront_search(cfg, query, refresh=refresh)
+    for site in result.sites:
+        state = f"unreachable: {site.error}" if site.error else (
+            f"{site.products_seen:,} products searched, {site.matches} matched"
+        )
+        typer.echo(f"  {site.site_name:<24} {state}")
+    if not result.hits:
+        typer.echo(f"\n  Nothing matching {query!r}. Try a shorter or more general word.\n")
+        raise typer.Exit(code=1)
+
+    typer.echo("")
+    for index, hit in enumerate(result.hits, start=1):
+        product = hit.product
+        count = "?" if product.review_count is None else f"{product.review_count:,}"
+        typer.echo(f"  [{index}] {product.name:<34} {product.site_name:<22} {count:>8} reviews")
+
+    if not all_matches and not take:
+        typer.echo(f"\n  Fetch one with:  python -m src.cli find {query!r} --take 1\n")
+        return
+
+    chosen = result.hits if all_matches else [result.hits[take - 1]]
+    entry, report = product_to_dataset(
+        cfg,
+        [{"site_id": h.product.site_id, "product_id": h.product.product_id} for h in chosen],
+        query=query,
+        max_reviews=max_reviews,
+    )
+    typer.echo(f"\n  {report.reviews_found:,} reviews collected")
+    for product in report.products:
+        state = product["error"] or f"{product['reviews']:,} reviews"
+        typer.echo(f"    {product['site_name']:<24} {product['name']:<34} {state}")
+    for note in report.notes:
+        typer.echo(f"  note: {note}")
+    typer.echo(f"  stored as {entry.id}")
+    typer.echo(f"\n  audit it with:  python -m src.cli audit {entry.id} --sample all\n")
+
+
+@app.command()
+def scrape(
+    url: str = typer.Argument(None, help="Review listing to scrape. Omit to use config/config.yaml."),
+    name: str = typer.Option(None, "--name", help="What to call the resulting corpus."),
+    licence: str = typer.Option(None, "--licence", help="Terms you hold the scraped text under."),
+    licence_source: str = typer.Option(None, "--licence-source", help="Where those terms come from."),
+    pages: int = typer.Option(None, "--pages", help="Maximum pages to walk."),
+    delay: float = typer.Option(None, "--delay", help="Seconds between requests."),
+) -> None:
+    """Scrape a review listing into a stored corpus, then audit it like any other.
+
+    Optional by design: the scrape writes a CSV and registers it exactly as an
+    upload, so nothing in the analysis pipeline reaches for the network
+    (BUILD_SPEC §12.4). robots.txt is honoured and the site's crawl delay
+    respected. With no URL, the targets in `config/config.yaml` are used.
+    """
+    from src.scraping.ingest import scrape_to_dataset
+
+    cfg = get_config()
+    targets = cfg.scraping.targets
+    if url is None:
+        if not targets:
+            raise typer.BadParameter("no URL given and config/config.yaml lists no scraping targets")
+        target = targets[0]
+        url, name = target.url, name or target.name
+        licence = licence or target.licence
+        licence_source = licence_source or target.licence_source
+        if target.is_placeholder:
+            raise typer.BadParameter(
+                f"config/config.yaml still holds the placeholder target {target.url!r}. "
+                "Replace it with the listing you want scraped, or pass a URL directly."
+            )
+    if not name:
+        raise typer.BadParameter("--name is required when a URL is given")
+    if not licence or not licence_source:
+        raise typer.BadParameter(
+            "--licence and --licence-source are required: scraped reviews are somebody else's "
+            "words, and the terms you hold them under have to be recorded (SPEC_v3 §3.2)"
+        )
+
+    entry, report = scrape_to_dataset(
+        cfg, url, display_name=name, licence=licence, licence_source=licence_source,
+        max_pages=pages or cfg.scraping.max_pages, delay=delay if delay is not None else cfg.scraping.delay,
+    )
+    typer.echo(f"\n  {report.reviews_found:,} reviews from {report.pages_fetched} page(s) of {url}")
+    if report.pages_blocked:
+        typer.echo(f"  {report.pages_blocked} page(s) skipped: robots.txt disallowed them")
+    for note in report.notes[:3]:
+        typer.echo(f"  note: {note}")
+    typer.echo(f"  stored as {entry.id} ({report.stop_reason})")
+    typer.echo(f"\n  audit it with:  python -m src.cli audit {entry.id}\n")
+
+
+@app.command()
 def audit(
     dataset_id: str,
     slice_id: str = typer.Option("all", "--slice"),

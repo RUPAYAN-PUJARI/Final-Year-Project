@@ -59,6 +59,10 @@ _SWAPS = {
 }
 
 
+#: How strongly a text must read to count as a campaign of that polarity.
+POLARITY_CUT = 0.2
+
+
 @dataclass
 class TextPool:
     """Texts that may be injected, drawn without replacement until exhausted."""
@@ -69,6 +73,25 @@ class TextPool:
     _used: set[str] = field(default_factory=set)
     reuses: int = 0
     polarity_fallbacks: int = 0
+    #: Host review lengths to imitate, and how far the draw actually got.
+    targets: np.ndarray | None = None
+    length_error: float | None = None
+    _lengths: dict[int, np.ndarray] = field(default_factory=dict)
+
+    def match_lengths(self, lengths) -> None:
+        """Draw texts whose lengths follow `lengths` rather than the pool's own.
+
+        Without this the generator leaves a signature. The machine-written pool
+        is short — 1.6% of it is ten words or fewer against 0.03% of the Amazon
+        Fine Food corpus — so drawing uniformly made "very short" almost a
+        synonym for "injected" (87.5% of the shortest reference reviews), and
+        the credibility model learned that instead of learning manipulation.
+        Matching the host distribution removes the artefact, so what remains to
+        separate the two classes is what the campaign actually did.
+        """
+        arr = np.asarray(list(lengths), dtype="float64")
+        arr = arr[np.isfinite(arr) & (arr > 0)]
+        self.targets = arr if arr.size else None
 
     @classmethod
     def from_corpus(cls, corpus: pd.DataFrame, categories: list[str] | None, seed: int) -> "TextPool":
@@ -76,9 +99,10 @@ class TextPool:
         if categories:
             preferred = pool[pool["category"].isin(categories)]
             pool = preferred if len(preferred) >= 200 else pool
+        columns = ["text", "rating"] + (["polarity"] if "polarity" in pool.columns else [])
         return cls(
-            machine=pool[pool["machine"] == 1][["text", "rating"]].reset_index(drop=True),
-            human=pool[pool["machine"] == 0][["text", "rating"]].reset_index(drop=True),
+            machine=pool[pool["machine"] == 1][columns].reset_index(drop=True),
+            human=pool[pool["machine"] == 0][columns].reset_index(drop=True),
             rng=np.random.default_rng(seed),
         )
 
@@ -88,7 +112,14 @@ class TextPool:
         frame = self.machine if kind == "machine" else self.human
         if frame.empty:
             frame = self.human if kind == "machine" else self.machine
-        wanted = frame["rating"] >= 4 if polarity == "positive" else frame["rating"] <= 2
+        # Select on what the text says, not on the label it arrived with. Of the
+        # pool's one- and two-star texts only 42% read as negative and the set
+        # averages neutral, so a "review bombing" campaign chosen by rating
+        # injects praise under a one-star rating and pushes Δ the wrong way.
+        if "polarity" in frame.columns:
+            wanted = frame["polarity"] >= POLARITY_CUT if polarity == "positive" else frame["polarity"] <= -POLARITY_CUT
+        else:
+            wanted = frame["rating"] >= 4 if polarity == "positive" else frame["rating"] <= 2
         candidates = frame.loc[wanted, "text"]
         if candidates.empty:
             # No text of that polarity in the pool. Using the rest is better
@@ -99,7 +130,10 @@ class TextPool:
         if candidates.empty:
             raise ValueError("the injection text pool is empty")
         fresh = candidates[~candidates.isin(self._used)]
-        take = fresh.sample(n=min(n, len(fresh)), random_state=int(self.rng.integers(2**31 - 1))).tolist()
+        if self.targets is not None and len(fresh):
+            take = self._draw_matched(fresh, n)
+        else:
+            take = fresh.sample(n=min(n, len(fresh)), random_state=int(self.rng.integers(2**31 - 1))).tolist()
         self._used.update(take)
         shortfall = n - len(take)
         if shortfall:
@@ -108,6 +142,60 @@ class TextPool:
             take += [perturb(t, self.rng) for t in extra]
             self.reuses += shortfall
         return take
+
+    def _draw_matched(self, fresh: pd.Series, n: int) -> list[str]:
+        """Sample texts so their lengths follow the host distribution.
+
+        Importance weighting, not nearest-match: a text is drawn in proportion
+        to how much more often the *host* produces reviews of its length than
+        the pool does. Picking the nearest available length each time corrects
+        the average but not the shape — it still empties the pool's crowded
+        short end into the corpus, which is the tell we are removing.
+
+        Weighted sampling without replacement via the Gumbel top-k trick, which
+        is exact and needs one pass.
+        """
+        lengths = _word_count(fresh)
+        # Log-spaced over the host's own range. Quantile bins are too coarse at
+        # the short end — exactly where the pool is crowded and the host is not —
+        # so a six-word text would inherit the weight of a bin spanning twenty.
+        low = max(float(self.targets.min()), 1.0)
+        high = max(float(self.targets.max()), low + 1.0)
+        edges = np.unique(np.geomspace(low, high, 41))
+        if edges.size < 2:
+            edges = np.array([low, high + 1.0])
+        host_share, _ = np.histogram(self.targets, bins=edges)
+        pool_share, _ = np.histogram(lengths, bins=edges)
+        host_share = host_share / max(host_share.sum(), 1)
+        pool_share = pool_share / max(pool_share.sum(), 1)
+
+        # Outside the host's observed range the host density is zero, so those
+        # texts must not be drawn at all: injecting a length the corpus never
+        # produces is itself a signature.
+        inside = (lengths >= edges[0]) & (lengths <= edges[-1])
+        bucket = np.clip(np.digitize(lengths, edges) - 1, 0, len(host_share) - 1)
+        # Where the pool is empty the ratio is undefined; where the host never
+        # goes the weight is zero, which is the point.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(pool_share[bucket] > 0, host_share[bucket] / pool_share[bucket], 0.0)
+        weights = np.where(np.isfinite(ratio) & inside, ratio, 0.0)
+        if weights.sum() <= 0:  # nothing overlaps: fall back to uniform
+            weights = np.ones(len(fresh))
+
+        take = min(n, len(fresh))
+        keys = np.log(weights + 1e-12) + self.rng.gumbel(size=len(fresh))
+        picked = np.argpartition(-keys, take - 1)[:take] if take < len(fresh) else np.arange(len(fresh))
+
+        chosen = lengths[picked]
+        gap = float(np.abs(np.median(chosen) - np.median(self.targets)))
+        seen, count = self.length_error or 0.0, getattr(self, "_matched", 0)
+        self.length_error = (seen * count + gap * len(picked)) / (count + len(picked))
+        self._matched = count + len(picked)
+        return fresh.iloc[picked].tolist()
+
+
+def _word_count(texts: pd.Series) -> np.ndarray:
+    return texts.str.split().str.len().to_numpy(dtype="float64")
 
 
 def perturb(text: str, rng: np.random.Generator) -> str:

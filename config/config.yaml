@@ -95,9 +95,49 @@ credibility:
     subsample: 0.9
     colsample_bytree: 0.9
   calibration: isotonic
-  # Credibility weight w = 1 - P(manipulated). Floor keeps a distrusted review
-  # contributing a little rather than vanishing (BUILD_SPEC §1.4).
-  weight_floor: 0.0
+
+# Optional ingestion (BUILD_SPEC §12.4). Nothing in the analysis pipeline
+# depends on it: a scrape writes a stored corpus and everything downstream
+# reads that copy, so a site changing or blocking us cannot break a result.
+# robots.txt is always honoured and the site's own crawl delay respected.
+#
+# The URLs below are PLACEHOLDERS. Replace them with the listings you want
+# scraped, and state the terms you hold that text under — scraped reviews are
+# somebody else's words (SPEC_v3 §3.2).
+scraping:
+  max_pages: 25
+  delay: 1.0
+  timeout: 90.0 # free hosting cold-starts can take 20s+ before the first byte
+  max_reviews_per_product: 2000
+  targets:
+    - name: "Example review listing"
+      url: "https://example.invalid/product/reviews"
+      licence: ""
+      licence_source: ""
+
+  # Storefronts searched when you look a product up by name. Each one exposes
+  # its reviews as JSON; the dialect names the field mapping in
+  # src/scraping/storefronts.py. Remove an entry, or set enabled: false, to
+  # leave that site out of a search.
+  storefronts:
+    - id: novacart
+      display_name: "NovaCart"
+      url: "https://e-commerce-site-xwxk.onrender.com"
+      dialect: novacart
+      licence: "Synthetic demo storefront; generated reviews, no real people"
+      licence_source: "Site footer: 'A synthetic storefront built to demonstrate a review dataset and API. Nothing here is a real product.'"
+    - id: marketplace
+      display_name: "Synthetic Marketplace"
+      url: "https://ecommerce-oy8t.onrender.com"
+      dialect: marketplace
+      licence: "Synthetic demo storefront; generated reviews, no real people"
+      licence_source: "Site header: 'Currently serving 150,000 generated reviews.'"
+    - id: circuitloop
+      display_name: "Circuitloop"
+      url: "https://ecommerce-2-f0j9.onrender.com"
+      dialect: circuitloop
+      licence: "Synthetic demo storefront; generated reviews, no real people"
+      licence_source: "Site hero: 'A synthetic electronics storefront for testing review pipelines. Every rating, username and sentence below was generated, not written.'"
 
 relational:
   faiss_k: 50

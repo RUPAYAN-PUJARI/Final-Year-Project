@@ -1,13 +1,13 @@
 # Instrument card
 
-Instrument **`inst-20260920-3f9407e3`**, trained 2026-09-20T06:02:03+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
+Instrument **`inst-20260922-484ca370`**, trained 2026-09-22T15:36:56+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
 
 ## Reference corpus
 
 - **Amazon Fine Food Reviews** (`amazon_fine_food/all`), licence CC0-1.0.
   J. McAuley and J. Leskovec. From Amateurs to Connoisseurs: Modeling the Evolution of User Expertise through Online Reviews. WWW, 2013.
 - Sample: 50,000 reviews, 8,543 products, 43,503 reviewers, drawn by product with the configured seed. These products are excluded from every audit of this dataset.
-- Injected: 4,348 reviews (8.0% of the training corpus): ring 2,174, shill 1,087, hired 1,087. Texts reused with rewording once the pool ran dry: 100.
+- Injected: 4,348 reviews (8.0% of the training corpus): ring 2,174, shill 1,087, hired 1,087. Texts reused with rewording once the pool ran dry: 450.
 - Split reviewer-disjoint 60/20/20; shared reviewers across splits: 0.
 
 ## Text branch
@@ -19,7 +19,7 @@ Instrument **`inst-20260920-3f9407e3`**, trained 2026-09-20T06:02:03+00:00, seed
 
 ## Sentiment
 
-- Backend `linear`, trained on 29,964 real reviews; macro-F1 0.6871 on 10,108 held-out reviews. The trained model beats every baseline by +0.0883 macro-F1.
+- Backend `linear`, trained on 29,964 real reviews; macro-F1 0.6871 on 10,108 held-out reviews. The trained model beats every baseline by +0.0643 macro-F1.
 
 ## Features
 

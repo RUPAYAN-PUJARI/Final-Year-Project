@@ -155,10 +155,71 @@ class LGBMConfig(BaseModel):
     colsample_bytree: float = 0.9
 
 
+class ScrapeTarget(BaseModel):
+    """One site to scrape. The URLs here are placeholders until you set them."""
+
+    name: str
+    url: str
+    licence: str = ""
+    licence_source: str = ""
+
+    @property
+    def is_placeholder(self) -> bool:
+        return "example.invalid" in self.url or not self.url.strip()
+
+
+class StorefrontConfig(BaseModel):
+    """One review API to search for products in.
+
+    A storefront is a site whose reviews are reachable as JSON, so a product
+    name can be looked up and that product's reviews pulled directly. The
+    dialect — which endpoint, which parameter names, which field holds the
+    body — lives in `src/scraping/storefronts.py`; what belongs here is which
+    sites to ask and on what terms their text is held.
+    """
+
+    id: str
+    url: str
+    dialect: str
+    display_name: str = ""
+    licence: str = ""
+    licence_source: str = ""
+    enabled: bool = True
+
+    @property
+    def name(self) -> str:
+        return self.display_name or self.id
+
+
+class ScrapingConfig(BaseModel):
+    """Optional ingestion. Nothing in the analysis pipeline depends on it.
+
+    BUILD_SPEC §12.4 permits a scraper so long as nothing requires one, so a
+    scrape produces a stored corpus and every later step reads that copy.
+    """
+
+    max_pages: int = 25
+    delay: float = 1.0
+    #: A storefront can sleep between requests; a cold start on free hosting
+    #: takes far longer than an ordinary response, so the budget is generous.
+    timeout: float = 90.0
+    #: Cap on reviews pulled for one product, so a 1,500-review product cannot
+    #: silently become a 15-minute scrape.
+    max_reviews_per_product: int = 2000
+    targets: list[ScrapeTarget] = Field(default_factory=list)
+    storefronts: list[StorefrontConfig] = Field(default_factory=list)
+
+    def storefront(self, storefront_id: str) -> StorefrontConfig | None:
+        return next((s for s in self.storefronts if s.id == storefront_id), None)
+
+    @property
+    def active_storefronts(self) -> list[StorefrontConfig]:
+        return [s for s in self.storefronts if s.enabled]
+
+
 class CredibilityConfig(BaseModel):
     lgbm: LGBMConfig = Field(default_factory=LGBMConfig)
     calibration: str = "isotonic"
-    weight_floor: float = 0.0
 
 
 class RelationalConfig(BaseModel):
@@ -227,6 +288,7 @@ class Config(BaseModel):
     models: ModelConfig
     features: FeatureRuntimeConfig = Field(default_factory=FeatureRuntimeConfig)
     credibility: CredibilityConfig = Field(default_factory=CredibilityConfig)
+    scraping: ScrapingConfig = Field(default_factory=ScrapingConfig)
     relational: RelationalConfig = Field(default_factory=RelationalConfig)
     aggregation: AggregationConfig = Field(default_factory=AggregationConfig)
     contamination: ContaminationConfig

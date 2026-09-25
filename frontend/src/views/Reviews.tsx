@@ -273,7 +273,7 @@ function ExplanationPanel({ runId, reviewId, review }: { runId: string; reviewId
 
       <div>
         <div className="label mb-2">SHAP contributions toward manipulation</div>
-        <ContributionBars contributions={data.contributions.slice(0, 8)} />
+        <ShapBars contributions={data.contributions.slice(0, 8)} />
 
         <dl className="mt-3 pt-2.5 border-t border-rule-soft grid grid-cols-3 gap-2 text-[11px]">
           <Metric label="Tabular" value={fixed(data.p_tabular, 3)} />
@@ -298,7 +298,9 @@ function Metric({ label, value }: { label: string; value: string }) {
   )
 }
 
-function ContributionBars({
+/** One review's SHAP contributions. Distinct from charts.tsx's
+ * `ContributionBars`, which ranks whole products against Δ. */
+function ShapBars({
   contributions,
 }: {
   contributions: { feature: string; value: number; shap_value: number }[]

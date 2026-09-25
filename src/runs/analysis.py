@@ -67,6 +67,65 @@ def unavailable(reason: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Domain shift: is the instrument out of its depth on this corpus?
+# ---------------------------------------------------------------------------
+
+#: Above this ratio the sentiment model is disagreeing with star ratings so
+#: much more than on its own training corpus that features reading that
+#: disagreement cannot be trusted here.
+DOMAIN_RATIO = 1.5
+
+
+def _rating_gap(frame: pd.DataFrame) -> float | None:
+    """Median |normalised rating − predicted sentiment|, the same quantity
+    ``ling_rating_text_mismatch`` feeds to the credibility model."""
+    rows = frame.dropna(subset=["rating", "s"])
+    if rows.empty:
+        return None
+    return float(((rows["rating"] - 3.0) / 2.0 - rows["s"]).abs().median())
+
+
+def domain_shift(cfg: Config, scored: pd.DataFrame) -> dict:
+    """How far this corpus sits from the one the models learned on.
+
+    `ling_rating_text_mismatch` treats a gap between the stars and the text's
+    sentiment as evidence of manipulation. That holds only while the sentiment
+    model reads the text correctly. On a corpus whose vocabulary it never saw —
+    clothing fit, sizing, fabric — it misreads ordinary reviews, and the
+    credibility model consumes that error as if it were evidence. Measuring the
+    gap against the reference corpus is what turns a silent failure into a
+    stated one.
+    """
+    from src import artifacts
+
+    here = _rating_gap(scored)
+    reference = None
+    try:
+        path = artifacts.reference_corpus(cfg)
+        if path.exists():
+            ref = pd.read_parquet(path, columns=["rating", "s", "is_synthetic"])
+            reference = _rating_gap(ref[~ref["is_synthetic"]])
+    except (OSError, KeyError, ValueError):  # an older or partial instrument
+        reference = None
+
+    ratio = None if not here or not reference else here / reference
+    warning = None
+    if ratio is not None and ratio >= DOMAIN_RATIO:
+        warning = (
+            f"The sentiment model disagrees with the star ratings {ratio:.1f}x more often on this "
+            "corpus than on the one it was trained on. It is reading unfamiliar language, and the "
+            "features that treat such disagreement as suspicious will overstate it here. Read low "
+            "weights on this corpus as a prompt to look, not as a finding."
+        )
+    return {
+        "rating_gap": num(here),
+        "reference_gap": num(reference),
+        "ratio": num(ratio),
+        "warning": warning,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Verdict (§6.3 item 1) and density strip (§6.1)
 # ---------------------------------------------------------------------------
 

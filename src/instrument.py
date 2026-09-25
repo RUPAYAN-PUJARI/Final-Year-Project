@@ -245,6 +245,10 @@ def build(cfg: Config, *, progress: Progress | None = None) -> Instrument:
     _step(progress, 0.08, "injecting campaigns")
     salminen = fake_reviews.load(cfg)
     pool = injection.TextPool.from_corpus(salminen, cfg.injection.text_categories, seed=cfg.seed)
+    # Draw texts that look like this corpus in length. Without this the pool's
+    # own brevity becomes the label: short reviews were almost all injected, so
+    # the model learned length instead of manipulation.
+    pool.match_lengths(host["body"].str.split().str.len())
     n_injected = int(round(spec.injection_rate / (1.0 - spec.injection_rate) * len(host)))
     injected = injection.inject(host, caps, n=n_injected, pool=pool, cfg=cfg.injection, seed=cfg.seed)
     campaign = pd.concat(

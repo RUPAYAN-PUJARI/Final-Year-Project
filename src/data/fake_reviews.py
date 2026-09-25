@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import Config
-from src.logging_conf import get_logger
+from src.logging_conf import get_logger, timed
 
 log = get_logger(__name__)
 
@@ -107,4 +107,31 @@ def load(cfg: Config) -> pd.DataFrame:
     out["pool"] = np.where(fraction < 0.5, "text_branch", "injection")
     # Inside the text-branch pool, a held-out fifth for reporting the branch alone.
     out["heldout"] = (out["pool"] == "text_branch") & (fraction >= 0.4)
+    out["polarity"] = _polarity(out["text"])
     return out
+
+
+def _polarity(texts: pd.Series) -> pd.Series:
+    """How each text actually reads, for choosing a campaign's polarity.
+
+    Deliberately a lexicon rather than the project's own sentiment model: the
+    model is what the experiment goes on to evaluate, and picking the injected
+    text with it would let the injection select for what the model already
+    agrees with. VADER knows nothing about this corpus, which is the point.
+
+    Without it the rating label is used instead, and `TextPool.draw` says so —
+    that label tracks the text poorly, which is what made review bombing inject
+    praise under a one-star rating.
+    """
+    from src.compat import HAS_VADER
+
+    if not HAS_VADER:
+        log.warning("vaderSentiment is missing: campaign polarity falls back to the rating label")
+        return pd.Series(np.nan, index=texts.index, dtype="float64")
+    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+
+    analyser = SentimentIntensityAnalyzer()
+    with timed(log, "campaign polarity [vader]") as meta:
+        values = [analyser.polarity_scores(str(text))["compound"] for text in texts]
+        meta["n"] = len(values)
+    return pd.Series(values, index=texts.index, dtype="float64")

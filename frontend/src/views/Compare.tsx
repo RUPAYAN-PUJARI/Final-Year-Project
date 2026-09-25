@@ -19,13 +19,25 @@ export function Compare({ runs, onOpen }: { runs: RunStatus[]; onOpen: (runId: s
   const finished = useMemo(() => runs.filter((r) => r.status === 'done' && r.summary), [runs])
   const [selected, setSelected] = useState<string[]>([])
 
+  // Open on a pair that can actually be compared. Taking the first two runs
+  // reliably picked a corpus's own-capability run beside its common-plan one —
+  // the same corpus twice, measured two ways — so the view always opened on
+  // "these cannot be compared" and looked broken.
   useEffect(() => {
-    if (selected.length === 0 && finished.length >= 2) {
-      setSelected(finished.slice(0, 2).map((r) => r.run_id))
+    if (selected.length > 0 || finished.length < 2) return
+    const byPlan = new Map<string, RunStatus[]>()
+    for (const run of finished) {
+      const plan = run.summary!.plan_id
+      byPlan.set(plan, [...(byPlan.get(plan) ?? []), run])
     }
+    const comparable = [...byPlan.values()].find((group) => group.length >= 2)
+    const pair = comparable ?? finished
+    setSelected(pair.slice(0, 2).map((r) => r.run_id))
   }, [finished, selected.length])
 
   const comparison = useAsync(() => api.compare(selected), [selected.join(',')], selected.length >= 2)
+  const referencePlan =
+    finished.find((r) => r.run_id === selected[0])?.summary?.plan_id ?? null
 
   if (finished.length < 2) {
     return (
@@ -52,9 +64,17 @@ export function Compare({ runs, onOpen }: { runs: RunStatus[]; onOpen: (runId: s
         <ul className="space-y-1.5">
           {finished.map((run) => {
             const index = selected.indexOf(run.run_id)
+            const plan = run.summary!.plan_id
+            // Whether a run can join the comparison is decided by its evidence,
+            // so the evidence is on the row rather than discovered afterwards.
+            const matches = referencePlan === null || plan === referencePlan
             return (
               <li key={run.run_id}>
-                <label className="flex items-baseline gap-2.5 text-xs cursor-pointer">
+                <label
+                  className={`flex items-baseline gap-2.5 text-xs cursor-pointer ${
+                    matches ? '' : 'opacity-60'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={index >= 0}
@@ -65,8 +85,22 @@ export function Compare({ runs, onOpen }: { runs: RunStatus[]; onOpen: (runId: s
                   <span className="text-muted">{run.summary!.slice}</span>
                   <span className="num text-muted">n={count(run.summary!.n)}</span>
                   <span className="num text-muted">Δ {signed(run.summary!.delta, 4)}</span>
+                  <span
+                    className="text-[10px] text-muted border border-rule-soft px-1 rounded-[2px] num"
+                    title={`Feature plan ${plan}. Only runs on the same plan measure the same thing.`}
+                  >
+                    {run.families ? 'text only' : `${run.summary!.active.length} features`}
+                  </span>
+                  {index === 0 ? (
+                    <span className="text-[10px] text-ink border border-rule px-1 rounded-[2px]">reference</span>
+                  ) : (
+                    !matches && (
+                      <span className="text-[10px] text-alert" title="Measured with different evidence">
+                        different evidence
+                      </span>
+                    )
+                  )}
                   <span className="text-faint">{shortDate(run.finished_at)}</span>
-                  {index === 0 && <span className="text-[10px] text-ink border border-rule px-1 rounded-[2px]">reference</span>}
                 </label>
               </li>
             )

@@ -42,14 +42,18 @@ CHUNK_ROWS = 100_000
 SYNONYMS: dict[str, tuple[str, ...]] = {
     "review_id": ("review_id", "id", "reviewid", "uid"),
     "product_id": ("product_id", "asin", "parent_asin", "productid", "product", "item_id", "sku", "product_name"),
+    # Deliberately not "username" or "author": those are display names. On the
+    # Datafiniti export "ByAmazon Customer" appears 889 times, so reading one as
+    # an account id merges thousands of strangers into a few prolific reviewers
+    # and invents co-review structure nobody created.
     "reviewer_id": ("reviewer_id", "user_id", "reviewerid", "userid", "customer_id", "author_id"),
     "rating": ("rating", "overall", "stars", "score", "star_rating", "rate"),
     "title": ("title", "summary", "headline", "review_title"),
     "body": ("body", "text", "review", "review_text", "reviewtext", "content", "review_body", "comment"),
     "timestamp": ("timestamp", "date", "review_date", "time", "unixreviewtime", "created_at"),
-    "verified_purchase": ("verified_purchase", "verified", "is_verified"),
-    "helpful_votes": ("helpful_votes", "helpful_vote", "helpful", "votes", "useful"),
-    "product_category": ("product_category", "category", "main_category", "department"),
+    "verified_purchase": ("verified_purchase", "didpurchase", "did_purchase", "verified", "is_verified"),
+    "helpful_votes": ("helpful_votes", "helpful_vote", "numhelpful", "num_helpful", "helpful", "votes", "useful"),
+    "product_category": ("product_category", "primarycategories", "primary_category", "category", "categories", "main_category", "department"),
 }
 GOVERNED = {
     "reviewer_id": "has_reviewer_id",
@@ -65,10 +69,35 @@ class UploadError(DatasetError):
     pass
 
 
+#: Fields whose synonyms are too generic to trust after a prefix is stripped.
+#: `id` under a `reviews.` prefix is a review id; bare `id` on a product export
+#: is the product's, repeated down every one of its reviews.
+AMBIGUOUS_BARE = {"review_id": ("id", "uid")}
+
+
+def _normalise(name: str) -> list[str]:
+    """Candidate keys for one column header, most specific first.
+
+    Exports commonly nest the review fields under the product row —
+    `reviews.text`, `reviews.rating` — or separate words with spaces or
+    hyphens. Reading `reviews.text` as `text` is the difference between a file
+    that uploads and one that sends the user to write a mapping by hand.
+    """
+    raw = str(name).strip().lower()
+    flat = re.sub(r"[\s\-]+", "_", raw)
+    keys = [flat, flat.replace("_", "")]
+    if "." in flat:
+        tail = flat.rsplit(".", 1)[1]
+        keys += [tail, tail.replace("_", "")]
+    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
 def resolve_columns(columns: list[str], mapping: dict[str, str] | None = None) -> dict[str, str]:
     """contract field -> CSV column."""
     mapping = dict(mapping or {})
-    lower = {str(c).strip().lower(): c for c in columns}
+    # Each column offers several keys; the first round takes exact matches so a
+    # literal `text` always beats another column's `reviews.text`.
+    candidates: list[tuple[str, list[str]]] = [(c, _normalise(c)) for c in columns]
     resolved: dict[str, str] = {}
     for target, options in SYNONYMS.items():
         if target in mapping:
@@ -76,10 +105,32 @@ def resolve_columns(columns: list[str], mapping: dict[str, str] | None = None) -
                 raise UploadError(f"mapped column {mapping[target]!r} for {target} is not in the file")
             resolved[target] = mapping[target]
             continue
-        for option in options:
-            if option in lower and lower[option] not in resolved.values():
-                resolved[target] = lower[option]
+        bare = AMBIGUOUS_BARE.get(target, ())
+        for depth in (0, 1):  # exact header first, then the part after a prefix
+            for option in options:
+                for column, keys in candidates:
+                    if column in resolved.values():
+                        continue
+                    # A generic name only counts when a prefix made it specific.
+                    if option in bare and "." not in str(column):
+                        continue
+                    pool = keys[:2] if depth == 0 else keys[2:]
+                    if option in pool:
+                        resolved[target] = column
+                        break
+                if target in resolved:
+                    break
+            if target in resolved:
                 break
+    nested = any("." in str(c) and str(c).lower().startswith(("review", "reviews")) for c in columns)
+    if nested and "product_id" not in resolved:
+        # The file is product rows with reviews nested beneath them, so an
+        # unprefixed identifier is the product's, not the review's.
+        for column in columns:
+            if str(column).strip().lower() in {"id", "product_id", "asin"} and column not in resolved.values():
+                resolved["product_id"] = column
+                break
+
     for required in ("body", "rating"):
         if required not in resolved:
             raise UploadError(
@@ -173,18 +224,50 @@ class UserUpload(DatasetAdapter):
         return out
 
 
+#: What the uploader is telling us about where the file came from.
+OWN_DATA = "own"
+THIRD_PARTY = "third-party"
+PROVENANCE = (OWN_DATA, THIRD_PARTY)
+
+#: Recorded in place of a licence when the uploader owns or generated the data.
+OWN_LICENCE = "Own or synthetic data — no third-party terms"
+OWN_LICENCE_SOURCE = "declared by the uploader at upload time"
+
+
 def register(
     cfg: Config,
     source: Path,
     *,
     display_name: str,
-    licence: str,
-    licence_source: str,
-    citation: str,
+    licence: str = "",
+    licence_source: str = "",
+    citation: str = "",
+    provenance: str = THIRD_PARTY,
     mapping: dict[str, str] | None = None,
 ) -> CatalogueEntry:
-    """Store an uploaded CSV and add it to the runtime catalogue."""
+    """Store an uploaded CSV and add it to the runtime catalogue.
+
+    `provenance` decides whether a licence is required. SPEC_v3 §3.2 withholds
+    a dataset whose licence cannot be verified, and that guards against shipping
+    *someone else's* data on unchecked terms. Data the uploader generated or
+    owns has no third-party terms to verify — demanding a licence for it would
+    enforce the letter of the rule against its purpose — so `own` records the
+    declaration itself as the provenance and the dataset is usable.
+
+    `third-party` is unchanged: a named licence and a place it was read from,
+    or the dataset stays out of the picker.
+    """
     from src.datasets.registry import UPLOADS_CATALOGUE, parse_entry, read_catalogue
+
+    if provenance not in PROVENANCE:
+        raise UploadError(f"provenance must be one of {list(PROVENANCE)}, not {provenance!r}")
+    if provenance == OWN_DATA:
+        licence, licence_source = OWN_LICENCE, OWN_LICENCE_SOURCE
+    elif not licence.strip() or not licence_source.strip():
+        raise UploadError(
+            "third-party data needs a licence and where you read it from. If this is your own "
+            "or synthetic data, upload it as your own instead."
+        )
 
     head = pd.read_csv(source, dtype=str, encoding_errors="replace", nrows=200_000)
     if head.empty:
@@ -192,6 +275,19 @@ def register(
     rows = sum(len(c) for c in pd.read_csv(source, usecols=[0], dtype=str, chunksize=CHUNK_ROWS))
     columns = resolve_columns(list(head.columns), mapping)
     caps, notes = infer_capabilities(head, columns)
+
+    # A review id has to identify one review. Export formats reuse a column
+    # called `id` for the product, repeated down all of its reviews; accepting
+    # that would fail schema validation later with a far less obvious message.
+    if "review_id" in columns:
+        candidate = head[columns["review_id"]]
+        if not candidate.is_unique:
+            notes.append(
+                f"Column {columns['review_id']!r} repeats, so it identifies something other than a "
+                "single review. Review ids were generated from the row contents instead."
+            )
+            log.info("upload: %r is not unique; generating review ids", columns["review_id"])
+            columns.pop("review_id")
 
     digest = hashlib.sha1(source.read_bytes()).hexdigest()[:10]
     slug = re.sub(r"[^a-z0-9]+", "_", display_name.lower()).strip("_")[:40] or "upload"
@@ -209,7 +305,10 @@ def register(
         "licence_source": licence_source,
         "citation": citation,
         "homepage": "",
-        "description": f"Uploaded {datetime.now(timezone.utc):%Y-%m-%d}, {rows:,} rows.",
+        "description": (
+            f"Uploaded {datetime.now(timezone.utc):%Y-%m-%d}, {rows:,} rows"
+            + (", your own or synthetic data." if provenance == OWN_DATA else ", third-party data.")
+        ),
         "notes": notes,
         "options": {"file": str(target), "columns": columns},
         "capabilities": {**caps.as_dict(), "approx_size": rows},

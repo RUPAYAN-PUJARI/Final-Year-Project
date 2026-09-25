@@ -1,13 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { api } from './lib/api'
 import type { RunStatus } from './lib/api'
 import { useAsync, useTheme } from './lib/hooks'
 import { DatasetPicker } from './components/DatasetPicker'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { RunProgress } from './components/RunProgress'
 import { Button, EmptyState, ErrorState, LoadingPanel, Panel } from './components/primitives'
 import { Verdict } from './views/Verdict'
 import { Reviews } from './views/Reviews'
 import { Compare } from './views/Compare'
+import { Scrape } from './views/Scrape'
 import { count, shortDate, signed } from './lib/format'
 
 // Recharts and d3-force are most of the bundle and neither is needed to paint
@@ -15,7 +17,7 @@ import { count, shortDate, signed } from './lib/format'
 const Network = lazy(() => import('./views/Network').then((m) => ({ default: m.Network })))
 const Timeline = lazy(() => import('./views/Timeline').then((m) => ({ default: m.Timeline })))
 
-type Screen = 'datasets' | 'run' | 'runs' | 'compare'
+type Screen = 'datasets' | 'run' | 'runs' | 'compare' | 'scrape'
 type Tab = 'verdict' | 'reviews' | 'network' | 'timeline'
 
 const TABS: { key: Tab; label: string }[] = [
@@ -30,6 +32,8 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('verdict')
   const [theme, setTheme] = useTheme()
+  // Set when a scrape finishes: the picker opens on the corpus it produced.
+  const [pendingDataset, setPendingDataset] = useState<string | null>(null)
 
   const health = useAsync(() => api.health(), [])
   const runs = useAsync(() => api.runs(), [screen], screen === 'runs' || screen === 'compare')
@@ -75,6 +79,7 @@ export default function App() {
                 ['datasets', 'Datasets'],
                 ['runs', 'Runs'],
                 ['compare', 'Compare'],
+                ['scrape', 'Scrape'],
               ] as [Screen, string][]
             ).map(([key, label]) => (
               <button
@@ -116,12 +121,36 @@ export default function App() {
       </header>
 
       <main className="flex-1 p-4 sm:p-5 min-w-0 max-w-[1400px] w-full mx-auto">
-        {screen === 'datasets' && <DatasetPicker onStarted={open} />}
-        {screen === 'runs' && (
-          <RunList runs={runs.data ?? []} loading={runs.loading} onOpen={open} onRefresh={runs.reload} />
+        {screen === 'datasets' && (
+          <ErrorBoundary label="The dataset picker">
+            <DatasetPicker onStarted={open} highlight={pendingDataset} />
+          </ErrorBoundary>
         )}
-        {screen === 'compare' && <Compare runs={runs.data ?? []} onOpen={open} />}
-        {screen === 'run' && runId && <RunScreen runId={runId} tab={tab} setTab={setTab} />}
+        {screen === 'runs' && (
+          <ErrorBoundary label="The run list" onReset={runs.reload}>
+            <RunList runs={runs.data ?? []} loading={runs.loading} onOpen={open} onRefresh={runs.reload} />
+          </ErrorBoundary>
+        )}
+        {screen === 'compare' && (
+          <ErrorBoundary label="The comparison" onReset={runs.reload}>
+            <Compare runs={runs.data ?? []} onOpen={open} />
+          </ErrorBoundary>
+        )}
+        {screen === 'scrape' && (
+          <ErrorBoundary label="Scraping">
+            <Scrape
+              onStarted={(datasetId) => {
+                setPendingDataset(datasetId)
+                setScreen('datasets')
+              }}
+            />
+          </ErrorBoundary>
+        )}
+        {screen === 'run' && runId && (
+          <ErrorBoundary key={runId} label="This run">
+            <RunScreen runId={runId} tab={tab} setTab={setTab} />
+          </ErrorBoundary>
+        )}
       </main>
 
       <footer className="border-t border-rule bg-surface px-4 sm:px-5 py-3">
@@ -139,17 +168,22 @@ export default function App() {
 function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (tab: Tab) => void }) {
   const status = useAsync(() => api.run(runId), [runId])
   const state = status.data?.status
-  const reload = useRef(status.reload)
-  reload.current = status.reload
+  const reload = status.reload
 
   // Poll while the run is in flight, then stop: a finished run never changes.
-  // The ref keeps the effect keyed on the run's state rather than on the
-  // hook's identity, which changes on every render.
+  //
+  // Keyed on the run's state alone, and on an interval rather than a chain of
+  // timeouts. It used to depend on `progress` too and re-arm a single timeout:
+  // when two consecutive polls reported the same percentage — which happens
+  // whenever a stage takes longer than the poll interval, and immediately at
+  // the 8% hand-off into extraction when the caches are warm — the effect saw
+  // unchanged dependencies, never re-ran, and the poll loop died silently with
+  // the bar frozen while the run carried on to completion server-side.
   useEffect(() => {
-    if (!state || state === 'done' || state === 'failed') return
-    const timer = setTimeout(() => reload.current(), 1500)
-    return () => clearTimeout(timer)
-  }, [state, status.data?.progress])
+    if (state !== 'queued' && state !== 'running') return
+    const timer = setInterval(reload, 1500)
+    return () => clearInterval(timer)
+  }, [state, reload])
 
   const report = useAsync(() => api.report(runId), [runId], state === 'done')
 
@@ -211,7 +245,8 @@ function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (t
       </nav>
 
       <div className="animate-fade-up">
-        {tab === 'verdict' && <Verdict report={data} />}
+        <ErrorBoundary key={tab} label={`The ${tab} view`}>
+        {tab === 'verdict' && <Verdict report={data} onOpenReviews={() => setTab('reviews')} />}
         {tab === 'reviews' && <Reviews runId={runId} />}
         {tab === 'network' && (
           <Suspense fallback={<Panel title="Network"><LoadingPanel label="Loading the graph" rows={6} /></Panel>}>
@@ -223,6 +258,7 @@ function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (t
             <Timeline timeline={data.timeline} />
           </Suspense>
         )}
+        </ErrorBoundary>
       </div>
     </div>
   )

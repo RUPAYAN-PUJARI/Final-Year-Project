@@ -5,107 +5,107 @@
       "n": 10000,
       "tier": "moderate",
       "families": "lin:acti beh:part tem:part rel:part",
-      "delta_own": 0.010553284457964107,
+      "delta_own": 0.009176913243851503,
       "delta_own_ci": [
-        0.006233285725076984,
-        0.014883861365979618
+        0.005682459496979872,
+        0.01295825805137947
       ],
-      "exposure_own": 0.37805697085751955,
+      "exposure_own": 0.3143643512932637,
       "plan_own": "fs-d47a0c6e50",
       "features_own": 20,
-      "delta_common": 0.004263953379849972,
+      "delta_common": -0.00458219480720512,
       "delta_common_ci": [
-        0.0021383866390384644,
-        0.006439208794216228
+        -0.005925681947161893,
+        -0.003100329035725116
       ],
-      "exposure_common": 0.21837226355758266,
-      "run_own": "run-20260920-123257-254674",
-      "run_common": "run-20260920-123631-aa432f",
+      "exposure_common": 0.10546691801008251,
+      "run_own": "run-20260922-160028-83623a",
+      "run_common": "run-20260922-160054-375301",
       "licence": "CC-BY-NC-SA-4.0"
-    },
-    {
-      "dataset": "Flipkart Product Reviews",
-      "n": 10000,
-      "tier": "low",
-      "families": "lin:acti beh:unav tem:part rel:part",
-      "delta_own": -0.018885573217384766,
-      "delta_own_ci": [
-        -0.02844063556350016,
-        -0.009464099122230193
-      ],
-      "exposure_own": 0.4437015341869479,
-      "plan_own": "fs-d39231d826",
-      "features_own": 16,
-      "delta_common": 0.003950133723811533,
-      "delta_common_ci": [
-        -0.0015926258670702158,
-        0.010017068835249323
-      ],
-      "exposure_common": 0.3539997800931833,
-      "run_own": "run-20260920-124629-cdb9df",
-      "run_common": "run-20260920-124838-9824c2",
-      "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)"
     },
     {
       "dataset": "Amazon Fine Food Reviews",
       "n": 10000,
       "tier": "high",
       "families": "lin:acti beh:part tem:part rel:acti",
-      "delta_own": -0.003124449143114938,
+      "delta_own": -0.003197268530894859,
       "delta_own_ci": [
-        -0.004246990040077417,
-        -0.0021153551897315883
+        -0.004241539888816062,
+        -0.0021860314709517604
       ],
-      "exposure_own": 0.020252492615205592,
+      "exposure_own": 0.0169110642263149,
       "plan_own": "fs-33165bc8c3",
       "features_own": 34,
-      "delta_common": -0.0070791751382170975,
+      "delta_common": -0.007220958565173463,
       "delta_common_ci": [
-        -0.00811760975755815,
-        -0.006053880803371728
+        -0.008169927365751997,
+        -0.006313916246240892
       ],
-      "exposure_common": 0.04260866790481438,
-      "run_own": "run-20260920-123102-093276",
-      "run_common": "run-20260920-123204-6bfb28",
+      "exposure_common": 0.03868061110266201,
+      "run_own": "run-20260922-155816-8242bb",
+      "run_common": "run-20260922-155919-3b091e",
       "licence": "CC0-1.0"
+    },
+    {
+      "dataset": "Flipkart Product Reviews",
+      "n": 10000,
+      "tier": "low",
+      "families": "lin:acti beh:unav tem:part rel:part",
+      "delta_own": -0.013475191838895562,
+      "delta_own_ci": [
+        -0.019096012532597607,
+        -0.007874807828623891
+      ],
+      "exposure_own": 0.22192618414848767,
+      "plan_own": "fs-d39231d826",
+      "features_own": 16,
+      "delta_common": -0.01032700492010008,
+      "delta_common_ci": [
+        -0.013815214139738009,
+        -0.0071584424329838095
+      ],
+      "exposure_common": 0.17140842272994924,
+      "run_own": "run-20260922-160231-697374",
+      "run_common": "run-20260922-160240-2ac285",
+      "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)"
     },
     {
       "dataset": "Women's E-Commerce Clothing Reviews",
       "n": 10000,
       "tier": "low",
       "families": "lin:acti beh:unav tem:part rel:part",
-      "delta_own": -0.011509572285543501,
+      "delta_own": -0.018341654779778005,
       "delta_own_ci": [
-        -0.013449081088462794,
-        -0.009574903977953414
+        -0.020159605391421677,
+        -0.016484517740845733
       ],
-      "exposure_own": 0.062170156673551046,
+      "exposure_own": 0.06121079333782643,
       "plan_own": "fs-d39231d826",
       "features_own": 16,
-      "delta_common": -0.012514164115732362,
+      "delta_common": -0.014976762382600262,
       "delta_common_ci": [
-        -0.014118245613233639,
-        -0.010844506804489479
+        -0.0163107929903755,
+        -0.013639524798880878
       ],
-      "exposure_common": 0.08326287426399438,
-      "run_own": "run-20260920-123651-9eef98",
-      "run_common": "run-20260920-124552-049b7b",
+      "exposure_common": 0.06592530665878132,
+      "run_own": "run-20260922-160115-5e09e6",
+      "run_common": "run-20260922-160156-eb6006",
       "licence": "CC0-1.0"
     }
   ],
   "own_capability": {
-    "reference_run": "run-20260920-123102-093276",
+    "reference_run": "run-20260922-155816-8242bb",
     "comparable": false,
     "warnings": [
-      "Datafiniti Amazon Device Reviews (run-20260920-123257-254674) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active \u2192 partial (14 features absent, 0 extra).",
-      "Women's E-Commerce Clothing Reviews (run-20260920-123651-9eef98) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra).",
-      "Flipkart Product Reviews (run-20260920-124629-cdb9df) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
+      "Datafiniti Amazon Device Reviews (run-20260922-160028-83623a) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active \u2192 partial (14 features absent, 0 extra).",
+      "Women's E-Commerce Clothing Reviews (run-20260922-160115-5e09e6) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra).",
+      "Flipkart Product Reviews (run-20260922-160231-697374) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
     ],
     "notices": [],
     "headline": "These runs were measured with different evidence. Their \u0394 values are shown, but must not be ranked against each other.",
     "runs": [
       {
-        "run_id": "run-20260920-123102-093276",
+        "run_id": "run-20260922-155816-8242bb",
         "dataset": "Amazon Fine Food Reviews",
         "slice": "All products",
         "licence": "CC0-1.0",
@@ -113,14 +113,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 343783,
         "naive": 0.5705937277132387,
-        "trust_weighted": 0.5737181768563536,
-        "delta": -0.003124449143114938,
+        "trust_weighted": 0.5737909962441335,
+        "delta": -0.003197268530894859,
         "delta_ci": [
-          -0.004246990040077417,
-          -0.0021153551897315883
+          -0.004241539888816062,
+          -0.0021860314709517604
         ],
-        "exposure": 0.020252492615205592,
-        "low_credibility_share": 0.0083,
+        "exposure": 0.0169110642263149,
+        "low_credibility_share": 0.004,
         "tier": {
           "level": "high",
           "reason": "Account-level, graph and timeline evidence are all available."
@@ -168,12 +168,12 @@
           "temporal": "partial",
           "relational": "active"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": true,
         "issues": []
       },
       {
-        "run_id": "run-20260920-123257-254674",
+        "run_id": "run-20260922-160028-83623a",
         "dataset": "Datafiniti Amazon Device Reviews",
         "slice": "All devices",
         "licence": "CC-BY-NC-SA-4.0",
@@ -181,14 +181,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 58536,
         "naive": 0.8352317286014959,
-        "trust_weighted": 0.8246784441435318,
-        "delta": 0.010553284457964107,
+        "trust_weighted": 0.8260548153576444,
+        "delta": 0.009176913243851503,
         "delta_ci": [
-          0.006233285725076984,
-          0.014883861365979618
+          0.005682459496979872,
+          0.01295825805137947
         ],
-        "exposure": 0.37805697085751955,
-        "low_credibility_share": 0.3594,
+        "exposure": 0.3143643512932637,
+        "low_credibility_share": 0.3161,
         "tier": {
           "level": "moderate",
           "reason": "No reviewer identity: account-level and co-review evidence, the two strongest signal families, cannot be computed. \u0394 rests on text and product timelines."
@@ -222,14 +222,14 @@
           "temporal": "partial",
           "relational": "partial"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": false,
         "issues": [
           "Different evidence: relational active \u2192 partial (14 features absent, 0 extra)."
         ]
       },
       {
-        "run_id": "run-20260920-123651-9eef98",
+        "run_id": "run-20260922-160115-5e09e6",
         "dataset": "Women's E-Commerce Clothing Reviews",
         "slice": "All departments",
         "licence": "CC0-1.0",
@@ -237,14 +237,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 22620,
         "naive": 0.48911807126004825,
-        "trust_weighted": 0.5006276435455917,
-        "delta": -0.011509572285543501,
+        "trust_weighted": 0.5074597260398263,
+        "delta": -0.018341654779778005,
         "delta_ci": [
-          -0.013449081088462794,
-          -0.009574903977953414
+          -0.020159605391421677,
+          -0.016484517740845733
         ],
-        "exposure": 0.062170156673551046,
-        "low_credibility_share": 0.0276,
+        "exposure": 0.06121079333782643,
+        "low_credibility_share": 0.0197,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -274,14 +274,14 @@
           "temporal": "partial",
           "relational": "partial"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": false,
         "issues": [
           "Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
         ]
       },
       {
-        "run_id": "run-20260920-124629-cdb9df",
+        "run_id": "run-20260922-160231-697374",
         "dataset": "Flipkart Product Reviews",
         "slice": "All products",
         "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)",
@@ -289,14 +289,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 111796,
         "naive": 0.35776211440955924,
-        "trust_weighted": 0.376647687626944,
-        "delta": -0.018885573217384766,
+        "trust_weighted": 0.3712373062484548,
+        "delta": -0.013475191838895562,
         "delta_ci": [
-          -0.02844063556350016,
-          -0.009464099122230193
+          -0.019096012532597607,
+          -0.007874807828623891
         ],
-        "exposure": 0.4437015341869479,
-        "low_credibility_share": 0.4414,
+        "exposure": 0.22192618414848767,
+        "low_credibility_share": 0.2159,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -326,7 +326,7 @@
           "temporal": "partial",
           "relational": "partial"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": false,
         "issues": [
           "Different evidence: behavioural partial \u2192 unavailable; relational active \u2192 partial (18 features absent, 0 extra)."
@@ -335,14 +335,14 @@
     ]
   },
   "common_plan": {
-    "reference_run": "run-20260920-123204-6bfb28",
+    "reference_run": "run-20260922-155919-3b091e",
     "comparable": true,
     "warnings": [],
     "notices": [],
     "headline": "All selected runs share one instrument and one feature plan; their \u0394 values measure the same thing and can be ranked.",
     "runs": [
       {
-        "run_id": "run-20260920-123204-6bfb28",
+        "run_id": "run-20260922-155919-3b091e",
         "dataset": "Amazon Fine Food Reviews",
         "slice": "All products",
         "licence": "CC0-1.0",
@@ -350,14 +350,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 343783,
         "naive": 0.5705937277132387,
-        "trust_weighted": 0.5776729028514558,
-        "delta": -0.0070791751382170975,
+        "trust_weighted": 0.5778146862784121,
+        "delta": -0.007220958565173463,
         "delta_ci": [
-          -0.00811760975755815,
-          -0.006053880803371728
+          -0.008169927365751997,
+          -0.006313916246240892
         ],
-        "exposure": 0.04260866790481438,
-        "low_credibility_share": 0.0052,
+        "exposure": 0.03868061110266201,
+        "low_credibility_share": 0.0035,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -383,12 +383,12 @@
           "temporal": "disabled",
           "relational": "disabled"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": true,
         "issues": []
       },
       {
-        "run_id": "run-20260920-123631-aa432f",
+        "run_id": "run-20260922-160054-375301",
         "dataset": "Datafiniti Amazon Device Reviews",
         "slice": "All devices",
         "licence": "CC-BY-NC-SA-4.0",
@@ -396,14 +396,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 58536,
         "naive": 0.8352317286014959,
-        "trust_weighted": 0.8309677752216459,
-        "delta": 0.004263953379849972,
+        "trust_weighted": 0.839813923408701,
+        "delta": -0.00458219480720512,
         "delta_ci": [
-          0.0021383866390384644,
-          0.006439208794216228
+          -0.005925681947161893,
+          -0.003100329035725116
         ],
-        "exposure": 0.21837226355758266,
-        "low_credibility_share": 0.1369,
+        "exposure": 0.10546691801008251,
+        "low_credibility_share": 0.0344,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -429,12 +429,12 @@
           "temporal": "disabled",
           "relational": "disabled"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": true,
         "issues": []
       },
       {
-        "run_id": "run-20260920-124552-049b7b",
+        "run_id": "run-20260922-160156-eb6006",
         "dataset": "Women's E-Commerce Clothing Reviews",
         "slice": "All departments",
         "licence": "CC0-1.0",
@@ -442,14 +442,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 22620,
         "naive": 0.48911807126004825,
-        "trust_weighted": 0.5016322353757806,
-        "delta": -0.012514164115732362,
+        "trust_weighted": 0.5040948336426485,
+        "delta": -0.014976762382600262,
         "delta_ci": [
-          -0.014118245613233639,
-          -0.010844506804489479
+          -0.0163107929903755,
+          -0.013639524798880878
         ],
-        "exposure": 0.08326287426399438,
-        "low_credibility_share": 0.0172,
+        "exposure": 0.06592530665878132,
+        "low_credibility_share": 0.009,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -475,12 +475,12 @@
           "temporal": "disabled",
           "relational": "disabled"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": true,
         "issues": []
       },
       {
-        "run_id": "run-20260920-124838-9824c2",
+        "run_id": "run-20260922-160240-2ac285",
         "dataset": "Flipkart Product Reviews",
         "slice": "All products",
         "licence": "ODbL-1.0 (database), DbCL-1.0 (contents)",
@@ -488,14 +488,14 @@
         "sample_size_requested": 10000,
         "pool_rows": 111796,
         "naive": 0.35776211440955924,
-        "trust_weighted": 0.3538119806857477,
-        "delta": 0.003950133723811533,
+        "trust_weighted": 0.3680891193296593,
+        "delta": -0.01032700492010008,
         "delta_ci": [
-          -0.0015926258670702158,
-          0.010017068835249323
+          -0.013815214139738009,
+          -0.0071584424329838095
         ],
-        "exposure": 0.3539997800931833,
-        "low_credibility_share": 0.2096,
+        "exposure": 0.17140842272994924,
+        "low_credibility_share": 0.0723,
         "tier": {
           "level": "low",
           "reason": "Text evidence only. Without reviewer identity or timestamps, coordinated campaigns that write plausible prose are invisible to this plan."
@@ -521,12 +521,12 @@
           "temporal": "disabled",
           "relational": "disabled"
         },
-        "instrument_id": "inst-20260920-3f9407e3",
+        "instrument_id": "inst-20260922-484ca370",
         "comparable": true,
         "issues": []
       }
     ]
   },
-  "instrument": "inst-20260920-3f9407e3",
+  "instrument": "inst-20260922-484ca370",
   "sample_size": 10000
 }

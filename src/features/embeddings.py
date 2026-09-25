@@ -24,7 +24,6 @@ raises instead of quietly falling back.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +31,7 @@ import pandas as pd
 
 from src.compat import HAS_SENTENCE_TRANSFORMERS
 from src.config import Config
+from src.features.base import content_hash
 from src.logging_conf import get_logger, timed
 
 log = get_logger(__name__)
@@ -88,7 +88,8 @@ def _texts(df: pd.DataFrame) -> list[str]:
 
 
 def text_keys(texts: list[str]) -> np.ndarray:
-    return np.array([hashlib.blake2b(t.encode("utf-8"), digest_size=12).hexdigest() for t in texts])
+    """Cache keys for a list of bodies. The rule itself lives in `base`."""
+    return np.array([content_hash(t) for t in texts])
 
 
 def compute(

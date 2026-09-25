@@ -44,6 +44,21 @@ fraud labels. The credibility model learns from campaigns injected into a real
 corpus — those positives are known by construction — against real reviews that
 are only *presumed* genuine. Every table built on them says so.
 
+**The injection must not be separable by an artefact of its own making.** An
+injected review is only useful as a positive if it differs from a real one the
+way manipulation does, not the way the generator does. The machine-written pool
+is shorter than most review corpora, and drawing from it uniformly made "very
+short" almost a synonym for "injected" — 87.5% of the shortest reference
+reviews — so the model learned length instead of manipulation and then flagged
+genuinely terse human reviews. Injected text is now drawn to match the host
+corpus's own length distribution, which leaves a length-only detector at
+PR-AUC 0.104 against a 0.080 base rate: no usable signal.
+
+**A weight never claims certainty.** Isotonic calibration reports the observed
+frequency of each bucket, so a pure terminal bucket lands on exactly 1.0 and
+the interface shows a review as certainly manipulated. Observing k positives
+out of k supports at most k/(k+1), and that is the bound now applied.
+
 ---
 
 # Setup
@@ -185,6 +200,11 @@ the browser makes no cross-origin request and there is no CORS setup. API docs
 are at <http://127.0.0.1:8000/docs>.
 
 `make serve` and `make frontend` are the same two commands.
+
+Four screens, along the top: **Datasets** to pick a corpus and start a run,
+**Runs** for the history, **Compare** to put completed runs side by side, and
+**Scrape** to pull reviews off a live site — either by searching the
+configured storefronts for a product by name, or by reading a listing page.
 
 ## A worked example, end to end
 
@@ -334,9 +354,27 @@ on the authors' repository covers their processing scripts. Until the authors
 state terms it stays withheld. `src/datasets/catalogue.yaml` records where every
 other licence was read from.
 
-To audit your own data instead, upload a CSV through the dashboard's picker. You
-supply the licence and where it came from; the capability system infers the rest
-from the columns.
+To audit your own data instead, upload a CSV through the dashboard's picker. Say
+whether it is **your own** — generated, synthetic, or data you hold — or
+**someone else's**. Your own needs no licence: there are no third-party terms to
+verify, and the declaration itself is recorded as the provenance. Third-party
+data still needs a named licence and where you read it, or it is withheld from
+the picker exactly like a public corpus without one. The capability system
+infers the rest from the columns.
+
+**Only two columns are required**: the review text (`body`, `text`,
+`review_text`, `content`, …) and a 1–5 rating (`rating`, `stars`, `score`, …).
+Everything else is optional and buys evidence: `reviewer_id` unlocks the
+account-level and co-review families, `timestamp` the temporal one,
+`product_id` the network view. Names are matched case-insensitively, through
+spaces and hyphens, and through a nested prefix — `reviews.text` and
+`reviews.rating` resolve on their own, as exports of product rows with reviews
+beneath them usually write them.
+
+A column counts as present only if it parses on **99% of rows**; below that it
+is ignored and the dataset card says so, rather than computing a family on a
+mostly-empty column. If a column still is not found, the upload form takes an
+explicit mapping such as `body=reviews.text, rating=reviews.rating`.
 
 ## How it works
 
@@ -379,6 +417,8 @@ models, aggregation and experiments).
 | `analyze --run <id> [--product-id P]` | S_naive, S_trust, Δ, E with a bootstrap interval |
 | `explain --run <id> --review-id R` | SHAP breakdown and plain-English reasons |
 | `compare <run> <run> …` | Δ side by side, refusing to rank incomparable runs |
+| `find <product>` | search the storefronts for a product and pull its reviews (optional) |
+| `scrape <url> --name N` | scrape a review listing into a stored corpus (optional) |
 | `contamination`, `ablation`, `cross-dataset` | the three evaluation tracks |
 | `annotation-sample` | the stratified sheet and guideline for manual annotation |
 | `results` / `reproduce` | rebuild `reports/`; or regenerate everything in order |
@@ -427,7 +467,7 @@ Every number below is read from `reports/tables/`. Regenerate with `python -m sr
 
 ### The instrument
 
-`inst-20260920-3f9407e3`, trained 2026-09-20, seed 42.
+`inst-20260922-484ca370`, trained 2026-09-22, seed 42.
 
 - **Reference corpus:** Amazon Fine Food Reviews (CC0-1.0), 50,000 reviews over 8,543 products, plus 4,348 injected reviews (8.0%) whose labels are known by construction.
 - **Text branch:** Salminen et al. fake reviews corpus (CC-BY-4.0), held-out ROC-AUC 0.9845 on human-versus-machine.
@@ -439,25 +479,25 @@ Full provenance: `reports/tables/instrument_card.md`.
 
 | System | Accuracy | Macro-F1 | F1 neutral |
 | --- | ---: | ---: | ---: |
-| **TrustLens (linear)** | 0.8640 | **0.6691** | 0.3511 |
-| twitter-roberta (off-the-shelf) | 0.8742 | **0.5808** | 0.0688 |
-| VADER | 0.8275 | **0.4960** | 0.0485 |
-| TextBlob | 0.7887 | **0.4797** | 0.1244 |
+| **TrustLens (linear)** | 0.8570 | **0.6551** | 0.3344 |
+| twitter-roberta (off-the-shelf) | 0.8715 | **0.5908** | 0.1156 |
+| VADER | 0.8245 | **0.4774** | 0.0361 |
+| TextBlob | 0.7775 | **0.4540** | 0.1254 |
 
-The trained model beats every baseline by +0.0883 macro-F1.
+The trained model beats every baseline by +0.0643 macro-F1.
 
-- Scored on a seeded 4,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows.
+- Scored on a seeded 2,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows.
 
 ### Credibility model
 
 | Model | ROC-AUC | PR-AUC | F1 | ECE |
 | --- | ---: | ---: | ---: | ---: |
-| Tabular branch only | 0.9883 | 0.9353 | 0.8382 | 0.0181 |
-| Text branch only | 0.7740 | 0.5392 | 0.5407 | 0.0455 |
-| Fused, uncalibrated | 0.9846 | 0.9363 | 0.8715 | 0.0084 |
-| **Fused + isotonic** | **0.9844** | **0.9286** | **0.8820** | **0.0037** |
+| Tabular branch only | 0.9872 | 0.9402 | 0.8535 | 0.0179 |
+| Text branch only | 0.8060 | 0.6285 | 0.6316 | 0.0430 |
+| Fused, uncalibrated | 0.9848 | 0.9441 | 0.8778 | 0.0082 |
+| **Fused + isotonic** | **0.9841** | **0.9352** | **0.8972** | **0.0026** |
 
-Positive (injected) rate on the test split: 8.23%, so PR-AUC is the number to read. Weights span [0.000, 1.000], mean 0.916.
+Positive (injected) rate on the test split: 8.62%, so PR-AUC is the number to read. Weights span [0.002, 0.999], mean 0.914.
 
 Reliability diagram: `reports/figures/calibration.png`. Detail: `reports/tables/credibility_report.md`.
 
@@ -467,25 +507,25 @@ Reliability diagram: `reports/figures/calibration.png`. Detail: `reports/tables/
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 |
-| 5% | **+0.0105** ± 0.0138 | +0.5017 | +0.4913 | 0.0629 |
-| 10% | **+0.0231** ± 0.0256 | +0.5161 | +0.4930 | 0.1075 |
-| 20% | **+0.0481** ± 0.0495 | +0.5444 | +0.4962 | 0.2005 |
+| 0% | **-0.0052** ± 0.0064 | +0.4859 | +0.4911 | 0.0209 |
+| 5% | **+0.0111** ± 0.0164 | +0.5028 | +0.4917 | 0.0680 |
+| 10% | **+0.0245** ± 0.0267 | +0.5173 | +0.4928 | 0.1130 |
+| 20% | **+0.0546** ± 0.0482 | +0.5482 | +0.4936 | 0.2083 |
 
-Monotonic: **True** · r = **+0.9999** · Δ at 0% injection -0.0029 (the hosts' own baseline) · recovery MAE 0.0084
+Monotonic: **True** · r = **+0.9996** · Δ at 0% injection -0.0052 (the hosts' own baseline) · recovery MAE 0.0059
 
 **Negative injection (review bombing)**
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0029** ± 0.0032 | +0.4859 | +0.4888 | 0.0182 |
-| 5% | **-0.0099** ± 0.0218 | +0.4747 | +0.4846 | 0.0645 |
-| 10% | **-0.0184** ± 0.0326 | +0.4652 | +0.4835 | 0.1117 |
-| 20% | **-0.0354** ± 0.0666 | +0.4450 | +0.4804 | 0.2072 |
+| 0% | **-0.0052** ± 0.0064 | +0.4859 | +0.4911 | 0.0209 |
+| 5% | **-0.0224** ± 0.0184 | +0.4661 | +0.4885 | 0.0681 |
+| 10% | **-0.0397** ± 0.0305 | +0.4470 | +0.4867 | 0.1151 |
+| 20% | **-0.0811** ± 0.0564 | +0.4041 | +0.4852 | 0.2121 |
 
-Monotonic: **True** · r = **-0.9993** · Δ at 0% injection -0.0029 (the hosts' own baseline) · recovery MAE 0.0053
+Monotonic: **True** · r = **-0.9987** · Δ at 0% injection -0.0052 (the hosts' own baseline) · recovery MAE 0.0044
 
-**GATE PASSED: negative: monotonic=True, r=-0.9993, Δ span -0.0324; positive: monotonic=True, r=+0.9999, Δ span +0.0510**
+**GATE PASSED: negative: monotonic=True, r=-0.9987, Δ span -0.0759; positive: monotonic=True, r=+0.9996, Δ span +0.0598**
 
 Figure: `reports/figures/contamination_curve.png`.
 
@@ -493,13 +533,13 @@ Figure: `reports/figures/contamination_curve.png`.
 
 | Configuration | Features | ROC-AUC | PR-AUC | F1 | ECE | Δ span | Recovery MAE |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Full model** | 34 | 0.9844 | 0.9286 | 0.8820 | 0.0037 | +0.0474 | 0.0064 |
-| − linguistic | 22 | 0.9859 | 0.9316 | 0.8956 | 0.0031 | +0.0473 | 0.0075 |
-| − behavioural | 25 | 0.9814 | 0.9134 | 0.8690 | 0.0037 | +0.0474 | 0.0074 |
-| − temporal | 28 | 0.9808 | 0.9081 | 0.8603 | 0.0023 | +0.0475 | 0.0075 |
-| − relational | 27 | 0.9687 | 0.8630 | 0.8214 | 0.0045 | +0.0440 | 0.0149 |
-| Text only | 0 | 0.7721 | 0.5183 | 0.5452 | 0.0061 | +0.0455 | 0.0182 |
-| Hard filter instead of soft weighting | 34 | 0.9844 | 0.9286 | 0.8820 | 0.0037 | +0.0485 | 0.0052 |
+| **Full model** | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0696 | 0.0032 |
+| − linguistic | 22 | 0.9865 | 0.9484 | 0.9148 | 0.0020 | +0.0666 | 0.0058 |
+| − behavioural | 25 | 0.9787 | 0.9192 | 0.8880 | 0.0035 | +0.0691 | 0.0036 |
+| − temporal | 28 | 0.9844 | 0.9284 | 0.8810 | 0.0034 | +0.0689 | 0.0018 |
+| − relational | 27 | 0.9655 | 0.8635 | 0.8221 | 0.0025 | +0.0653 | 0.0090 |
+| Text only | 0 | 0.8057 | 0.5987 | 0.6388 | 0.0083 | +0.0673 | 0.0090 |
+| Hard filter instead of soft weighting | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0698 | 0.0017 |
 
 Detail: `reports/tables/ablation_results.md`. Figure: `reports/figures/ablation.png`.
 
@@ -509,16 +549,16 @@ Ranked on the common plan, the evidence every corpus supports. These Δ values a
 
 | Corpus | n | Δ (common plan) | Δ (own capability) | Tier | Features |
 | --- | ---: | ---: | ---: | --- | ---: |
-| Datafiniti Amazon Device Reviews | 10,000 | **+0.0043** | +0.0106 | moderate | 20 |
-| Flipkart Product Reviews | 10,000 | **+0.0040** | -0.0189 | low | 16 |
-| Amazon Fine Food Reviews | 10,000 | **-0.0071** | -0.0031 | high | 34 |
-| Women's E-Commerce Clothing Reviews | 10,000 | **-0.0125** | -0.0115 | low | 16 |
+| Datafiniti Amazon Device Reviews | 10,000 | **-0.0046** | +0.0092 | moderate | 20 |
+| Amazon Fine Food Reviews | 10,000 | **-0.0072** | -0.0032 | high | 34 |
+| Flipkart Product Reviews | 10,000 | **-0.0103** | -0.0135 | low | 16 |
+| Women's E-Commerce Clothing Reviews | 10,000 | **-0.0150** | -0.0183 | low | 16 |
 
 Comparability warnings on the own-capability column:
 
-- Datafiniti Amazon Device Reviews (run-20260920-123257-254674) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active → partial (14 features absent, 0 extra).
-- Women's E-Commerce Clothing Reviews (run-20260920-123651-9eef98) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
-- Flipkart Product Reviews (run-20260920-124629-cdb9df) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+- Datafiniti Amazon Device Reviews (run-20260922-160028-83623a) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active → partial (14 features absent, 0 extra).
+- Women's E-Commerce Clothing Reviews (run-20260922-160115-5e09e6) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+- Flipkart Product Reviews (run-20260922-160231-697374) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
 
 Detail: `reports/tables/cross_dataset_audit.md`. Figure: `reports/figures/delta_by_dataset.png`.
 
@@ -531,12 +571,84 @@ Detail: `reports/tables/cross_dataset_audit.md`. Figure: `reports/figures/delta_
 - The system reports a statistical likelihood, never a finding of fraud, and reviewer identifiers are pseudonymised throughout.
 <!-- RESULTS:END -->
 
+## Fetching reviews from a live site (optional)
+
+Two ways in, both on the **Scrape** screen and both producing an ordinary
+stored corpus that the picker, a run and the audit treat exactly like an
+uploaded file.
+
+### Find a product by name
+
+Type a product name. Every storefront in `scraping.storefronts` is searched,
+the matches come back with their review counts, and the ones you pick are
+pulled into a single corpus ready to audit. Pick the same product on two
+storefronts and you get one corpus with both — each row keeps the site it came
+from in `source`, and review and reviewer ids are namespaced by site, so
+combining them cannot invent a reviewer who posted in two places.
+
+Three synthetic storefronts ship configured. Unlike most public datasets they
+carry **a reviewer id and a timestamp on every row**, so all four signal
+families are computable and the result earns the `high` confidence tier —
+SPEC_v3 §2.1 notes those are the two fields public corpora most often lack.
+
+```bash
+python -m src.cli find "powerbank"              # list what matches
+python -m src.cli find "powerbank" --take 1     # fetch the first match
+python -m src.cli find "powerbank" --all        # fetch every match as one corpus
+python -m src.cli audit upload_powerbank_<id> --sample all
+```
+
+A storefront catalogue is read once and cached under
+`data/cache/storefronts/`, so the first search of a session pays for waking the
+sites up and the rest are instant. `--refresh` re-reads them. A site that is
+down is reported as unreachable against that site rather than silently
+dropped — a dead host and a product nobody stocks are different facts.
+
+### Read a listing page
+
+For any other site: give it the listing URL, a name, and the terms you hold the
+text under. It walks the pagination, reads reviews from schema.org JSON-LD,
+microdata or the DOM, and stores what it finds.
+
+The same thing from the command line:
+
+```bash
+python -m src.cli scrape https://example.com/product/reviews \
+  --name "Example reviews" \
+  --licence "site terms permit research use" \
+  --licence-source "their /terms page, read today"
+python -m src.cli audit upload_example_reviews_<id>
+```
+
+With no URL it reads `scraping.targets` in `config/config.yaml`, which ships
+with a **placeholder** URL — replace it with the listing you want and the
+command will run. It refuses to scrape the placeholder rather than failing
+obscurely.
+
+The scrape walks a paginated listing, reads reviews from schema.org JSON-LD,
+microdata or the DOM, maps them onto the review contract, and registers the
+result as a stored corpus. Everything after that reads the stored copy, so a
+site changing its markup or blocking the scraper cannot break an audit that has
+already run — which is what BUILD_SPEC §12.4 requires of an optional scraper.
+
+Fields the markup does not carry stay absent: review markup rarely includes a
+date, so a scraped corpus usually has no temporal family, and the result says
+so. Where an author is named the account-level evidence becomes available.
+
+robots.txt is honoured before every page and the site's own crawl delay is
+respected. There is no flag to disable that — a site that says no is a site to
+leave alone, and a dataset or an upload will serve instead.
+
 ## Scope
 
-Live scraping is out of scope. Public datasets and user uploads only.
-`src/scraping/` is a small HTTP and parsing toolkit used solely by the
-sandbox-based test harness in `tests/test_scraper_*.py`; no part of the analysis
-pipeline imports it, and a test asserts that.
+The analysis pipeline never scrapes. `src/scraping/` is optional ingestion and
+a sandbox-based test harness (`tests/test_scraper_*.py`). No pipeline module
+imports it, and the places that offer a fetch — the `find` and `scrape`
+commands, and the `/api/v1/scrape` routes — import it from inside the command
+and the handler, so neither the CLI nor the API loads the HTTP stack unless
+somebody actually fetches something.
+`tests/test_scraper_isolation.py` asserts that by AST and against a live
+interpreter.
 
 TrustLens reports a statistical likelihood, never a finding of fraud. Reviewer
 identifiers are pseudonymised in every output.

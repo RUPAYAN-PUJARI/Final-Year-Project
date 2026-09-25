@@ -95,23 +95,41 @@ def catalogue(cfg: Config = Depends(get_settings)) -> Catalogue:
 async def upload(
     file: UploadFile = File(...),
     display_name: str = Form(..., min_length=2, max_length=80),
-    licence: str = Form(..., description="The terms you hold this data under. 'unknown' keeps it out of the picker."),
-    licence_source: str = Form(..., description="Where those terms come from."),
+    provenance: str = Form(
+        "third-party",
+        description="'own' for data you generated or own — no licence needed; 'third-party' otherwise.",
+    ),
+    licence: str = Form("", description="Third-party data only: the terms it is published under."),
+    licence_source: str = Form("", description="Third-party data only: where you read those terms."),
     citation: str = Form(""),
+    mapping: str = Form(
+        "",
+        description="Optional overrides, e.g. 'body=reviews.text, rating=reviews.rating'.",
+    ),
     cfg: Config = Depends(get_settings),
 ) -> DatasetCard:
     from src.datasets.adapters.user_upload import UploadError, register
 
     if not (file.filename or "").lower().endswith((".csv", ".tsv")):
         raise HTTPException(status_code=415, detail="Upload a .csv or .tsv file.")
+    columns: dict[str, str] = {}
+    for pair in (p for p in mapping.split(",") if p.strip()):
+        field, _, column = pair.partition("=")
+        if not column.strip():
+            raise HTTPException(
+                status_code=422,
+                detail=f"Could not read {pair.strip()!r} as a mapping. Use field=column, comma separated.",
+            )
+        columns[field.strip()] = column.strip()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / Path(file.filename).name
         with path.open("wb") as fh:
             shutil.copyfileobj(file.file, fh)
         try:
             entry = register(
-                cfg, path, display_name=display_name, licence=licence,
+                cfg, path, display_name=display_name, provenance=provenance, licence=licence,
                 licence_source=licence_source, citation=citation or display_name,
+                mapping=columns or None,
             )
         except UploadError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

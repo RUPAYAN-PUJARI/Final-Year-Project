@@ -44,6 +44,7 @@ export function StatTile({
   sub,
   emphasis = false,
   signal = false,
+  alert = false,
   title,
 }: {
   label: string
@@ -52,15 +53,17 @@ export function StatTile({
   emphasis?: boolean
   /** Reserved for credibility loss. Do not set this for ordinary emphasis. */
   signal?: boolean
+  /** Caution — something needs the reader's attention but is not credibility
+   *  loss. Kept distinct so the signal colour keeps meaning one thing. */
+  alert?: boolean
   title?: string
 }) {
+  const tone = signal ? 'text-signal' : alert ? 'text-alert' : 'text-ink'
   return (
     <div className="min-w-0" title={title}>
       <div className="label">{label}</div>
       <div
-        className={`num mt-1 tracking-tight ${emphasis ? 'text-[28px] leading-8' : 'text-[20px] leading-7'} ${
-          signal ? 'text-signal' : 'text-ink'
-        }`}
+        className={`num mt-1 tracking-tight ${emphasis ? 'text-[28px] leading-8' : 'text-[20px] leading-7'} ${tone}`}
       >
         {value}
       </div>
@@ -98,7 +101,12 @@ export function WeightBadge({ band, weight }: { band: string; weight: number | n
                 : 'var(--color-signal)',
         }}
       />
-      <span className="num">{weight === null ? DASH : weight.toFixed(2)}</span>
+      {/* A weight is never exactly zero — the calibrator is bounded — so it must
+          not be *displayed* as zero either. Below 0.01 the badge says "<0.01"
+          rather than rounding down to a certainty the model does not claim. */}
+      <span className="num">
+        {weight === null ? DASH : weight > 0 && weight < 0.01 ? '<0.01' : weight.toFixed(2)}
+      </span>
     </span>
   )
 }

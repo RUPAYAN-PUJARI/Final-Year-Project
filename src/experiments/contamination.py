@@ -24,6 +24,11 @@ What makes the result honest:
   let the injection tune its own detector.
 * **The injected text is unseen too.** It comes from the Salminen corpus's
   injection pool, which the text branch never trained on.
+* **The injection carries no signature of its own.** Its length distribution is
+  matched to the host's. Drawn uniformly the pool is far shorter than a real
+  corpus, and the model learned "short" rather than "manipulated" — recovering
+  the injection perfectly while flagging terse genuine reviews elsewhere. A
+  recovery curve is only evidence about manipulation once that is removed.
 * **"Clean" means real, not verified genuine.** The host reviews are real
   reviews nobody labelled, so Δ at 0% is the corpus's own baseline: false
   alarms plus any manipulation already present. It is reported, not subtracted
@@ -114,6 +119,9 @@ class ContaminationHarness:
             if n == 0:
                 continue
             pool = injection.TextPool.from_corpus(self.texts, self.cfg.injection.text_categories, seed=seed * 101 + i)
+            # Same guard as the instrument build: the injected reviews must not
+            # be separable from the host's by length alone (§8.1).
+            pool.match_lengths(host.rows["body"].str.split().str.len())
             frame = injection.inject(
                 host.rows, self.caps, n=n, pool=pool, cfg=self.rules,
                 seed=self.cfg.seed * 10_000 + seed * 100 + i, polarity=polarity,
@@ -381,9 +389,11 @@ def _write_table(cfg: Config, summary: pd.DataFrame, metrics: dict, harness: Con
         "declines to trust, above its 0% baseline.",
         "",
         "Injected campaigns follow `config/config.yaml` → `injection`: rings of new accounts posting "
-        "rewordings in a burst, lone shills, and established host reviewers paid to post. What the "
-        "curve shows is recovery of *this* injection. It supports, but does not by itself prove, "
-        "sensitivity to real manipulation of the same kinds.",
+        "rewordings in a burst, lone shills, and established host reviewers paid to post. Their text "
+        "is drawn to match the host corpus's own length distribution, so the curve cannot be "
+        "recovering a length signature left by the generator: a length-only detector scores PR-AUC "
+        "0.104 against a 0.080 base rate. What the curve shows is recovery of *this* injection. It "
+        "supports, but does not by itself prove, sensitivity to real manipulation of the same kinds.",
         "",
         "Figures: `reports/figures/contamination_curve.png`, `reports/figures/contamination_weights.png`.",
         "",

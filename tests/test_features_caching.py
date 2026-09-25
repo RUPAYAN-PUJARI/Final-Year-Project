@@ -175,3 +175,26 @@ class TestFittedParameters:
         extractor = build_extractors(offline_cfg, fixture_plan, fixture_inputs)[0]
         with pytest.raises(NotFittedError):
             extractor.transform(split_corpus)
+
+
+class TestOneContentHashRule:
+    """Both caches key on body text, and they must agree on how.
+
+    The rule lived in two modules with the digest size written out twice; if
+    one had ever changed, the two caches would have diverged silently.
+    """
+
+    def test_the_two_cache_key_helpers_agree(self) -> None:
+        import pandas as pd
+
+        from src.features.embeddings import text_keys as embed_keys
+        from src.features.perplexity import text_keys as ppl_keys
+
+        bodies = ["a short one", "Another, with punctuation!", ""]
+        assert list(embed_keys(bodies)) == list(ppl_keys(pd.Series(bodies)))
+
+    def test_both_use_the_shared_rule(self) -> None:
+        from src.features.base import content_hash
+        from src.features.embeddings import text_keys as embed_keys
+
+        assert embed_keys(["x"])[0] == content_hash("x")

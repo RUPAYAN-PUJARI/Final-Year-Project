@@ -144,6 +144,11 @@ def _run(
         block = step(extractor, corpus)
         elapsed = time.perf_counter() - started
         blocks.append(block)
+        # Also on the way out: reporting only on entry leaves the bar parked on
+        # family i's starting value for however long that family takes, and the
+        # linguistic one takes most of the phase.
+        if progress:
+            progress((i + 1) / len(extractors), f"{extractor.family} features")
         timings.append(
             {
                 "family": extractor.family,

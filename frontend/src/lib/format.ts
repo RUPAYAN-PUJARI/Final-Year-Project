@@ -53,12 +53,12 @@ export function describeDelta(delta: number | null | undefined): string {
     magnitude < 0.01 ? 'negligible' : magnitude < 0.05 ? 'slight' : magnitude < 0.15 ? 'marked' : 'severe'
 
   if (magnitude < 0.01) {
-    return 'The visible average and the credible average agree. No meaningful distortion detected.'
+    return 'The visible average and the trust-weighted one agree. No meaningful distortion measured.'
   }
   if (delta > 0) {
-    return `The visible average is ${size}ly more positive than the credible reviews support.`
+    return `The visible average is ${size}ly more positive than the reviews this model trusts.`
   }
-  return `The visible average is ${size}ly more negative than the credible reviews support — the signature of review bombing.`
+  return `The visible average is ${size}ly more negative than the reviews this model trusts — the shape review bombing leaves.`
 }
 
 export function clamp(value: number, min: number, max: number): number {

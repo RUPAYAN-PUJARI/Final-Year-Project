@@ -247,3 +247,127 @@ class TestUserUpload:
     def test_an_upload_without_a_licence_is_withheld(self, tmp_cfg, tmp_path) -> None:
         entry = self.upload(tmp_cfg, tmp_path, licence="unknown")
         assert entry.id in {e.id for e, _ in registry_for(tmp_cfg).withheld()}
+
+
+class TestUploadProvenance:
+    """A licence is demanded of third-party data, not of your own.
+
+    SPEC_v3 §3.2 withholds a corpus whose licence cannot be verified, which
+    guards against shipping *someone else's* data on unchecked terms. Data the
+    uploader generated has no third-party terms to verify, so requiring a
+    licence for it would enforce the rule against its own purpose.
+    """
+
+    @staticmethod
+    def _csv(tmp_path):
+        path = tmp_path / "synthetic.csv"
+        path.write_text(
+            "review_id,product_id,rating,body\n"
+            + "\n".join(f"s{i},p{i % 3},{1 + i % 5},A synthetic review body number {i} for testing."
+                        for i in range(30)),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_own_data_needs_no_licence(self, tmp_cfg, tmp_path) -> None:
+        from src.datasets.adapters import user_upload
+
+        entry = user_upload.register(
+            tmp_cfg, self._csv(tmp_path), display_name="My synthetic corpus", provenance="own"
+        )
+        assert entry.blocked_reason is None, "own data was withheld from the picker"
+        assert entry.licence_verified
+        assert "synthetic" in entry.licence.lower() or "own" in entry.licence.lower()
+
+    def test_third_party_still_needs_one(self, tmp_cfg, tmp_path) -> None:
+        from src.datasets.adapters import user_upload
+
+        with pytest.raises(user_upload.UploadError, match="third-party"):
+            user_upload.register(
+                tmp_cfg, self._csv(tmp_path), display_name="Someone else's", provenance="third-party"
+            )
+
+    def test_third_party_with_a_licence_is_accepted(self, tmp_cfg, tmp_path) -> None:
+        from src.datasets.adapters import user_upload
+
+        entry = user_upload.register(
+            tmp_cfg, self._csv(tmp_path), display_name="Public corpus", provenance="third-party",
+            licence="CC0-1.0", licence_source="its Kaggle page",
+        )
+        assert entry.blocked_reason is None
+
+    def test_an_unknown_provenance_is_refused(self, tmp_cfg, tmp_path) -> None:
+        from src.datasets.adapters import user_upload
+
+        with pytest.raises(user_upload.UploadError, match="provenance"):
+            user_upload.register(
+                tmp_cfg, self._csv(tmp_path), display_name="Mystery", provenance="borrowed"
+            )
+
+
+class TestUploadColumnMatching:
+    """Real exports rarely use the contract's own column names.
+
+    A Datafiniti-style file names its columns `reviews.text`, `reviews.rating`,
+    `reviews.date` — the review fields nested under a product row. Refusing
+    that file for having "no column found for 'body'" sends the user to write a
+    mapping by hand for a convention that is entirely predictable.
+    """
+
+    DATAFINITI = [
+        "id", "dateAdded", "dateUpdated", "name", "brand", "manufacturer", "categories",
+        "primaryCategories", "reviews.date", "reviews.didPurchase", "reviews.doRecommend",
+        "reviews.numHelpful", "reviews.rating", "reviews.title", "reviews.text",
+        "reviews.username", "sentiment", "productPrice",
+    ]
+
+    def test_a_dotted_prefix_is_seen_through(self) -> None:
+        from src.datasets.adapters.user_upload import resolve_columns
+
+        resolved = resolve_columns(self.DATAFINITI)
+        assert resolved["body"] == "reviews.text"
+        assert resolved["rating"] == "reviews.rating"
+        assert resolved["title"] == "reviews.title"
+        assert resolved["timestamp"] == "reviews.date"
+
+    def test_a_product_id_is_not_mistaken_for_a_review_id(self) -> None:
+        """`id` on this file identifies the product, and repeats across reviews."""
+        from src.datasets.adapters.user_upload import resolve_columns
+
+        resolved = resolve_columns(self.DATAFINITI)
+        assert resolved.get("product_id") == "id", "the product column was not found"
+        assert resolved.get("review_id") != "id", (
+            "a repeating product id was accepted as a unique review id"
+        )
+
+    def test_spaces_and_hyphens_match_too(self) -> None:
+        from src.datasets.adapters.user_upload import resolve_columns
+
+        resolved = resolve_columns(["Review Text", "Star-Rating", "Reviewer ID"])
+        assert resolved["body"] == "Review Text"
+        assert resolved["rating"] == "Star-Rating"
+        assert resolved["reviewer_id"] == "Reviewer ID"
+
+    def test_an_explicit_mapping_still_wins(self) -> None:
+        from src.datasets.adapters.user_upload import resolve_columns
+
+        resolved = resolve_columns(self.DATAFINITI, {"body": "reviews.title"})
+        assert resolved["body"] == "reviews.title"
+
+    def test_a_repeating_review_id_column_is_refused(self, tmp_cfg, tmp_path) -> None:
+        """Ids that are not unique are dropped and generated instead."""
+        from src.datasets.adapters import user_upload
+
+        path = tmp_path / "dupes.csv"
+        path.write_text(
+            "id,reviews.rating,reviews.text\n"
+            + "\n".join(f"p{i // 4},{1 + i % 5},Review body number {i} with enough words."
+                        for i in range(24)),
+            encoding="utf-8",
+        )
+        entry = user_upload.register(
+            tmp_cfg, path, display_name="Repeating ids", provenance="own"
+        )
+        adapter = registry_for(tmp_cfg).adapter(entry.id)
+        frame = pd.concat(list(adapter.load("all")))
+        assert frame["review_id"].is_unique, "duplicate review ids reached the contract"

@@ -138,6 +138,96 @@ export interface RunSummary {
   instrument_id: string
 }
 
+export interface ScrapeTarget {
+  name: string
+  url: string
+  licence: string
+  licence_source: string
+  is_placeholder: boolean
+}
+
+export interface ScrapeTargets {
+  max_pages: number
+  delay: number
+  targets: ScrapeTarget[]
+}
+
+export interface ScrapeReport {
+  start_url: string
+  pages_fetched: number
+  reviews_found: number
+  pages_blocked: number
+  pages_failed: number
+  stop_reason: string
+  notes: string[]
+}
+
+export interface Storefront {
+  id: string
+  name: string
+  url: string
+  dialect: string
+  licence: string
+  licence_source: string
+}
+
+export interface Storefronts {
+  storefronts: Storefront[]
+  max_reviews_per_product: number
+}
+
+export interface ProductHit {
+  site_id: string
+  site_name: string
+  product_id: string
+  name: string
+  review_count: number | null
+  brand: string
+  category: string
+  key: string
+  score: number
+}
+
+export interface SiteOutcome {
+  site_id: string
+  site_name: string
+  products_seen: number
+  matches: number
+  error: string | null
+}
+
+export interface SearchReport {
+  query: string
+  hits: ProductHit[]
+  sites: SiteOutcome[]
+}
+
+export interface ProductScrapeReport extends ScrapeReport {
+  query: string
+  products: {
+    site_id: string
+    site_name: string
+    product_id: string
+    name: string
+    reviews: number
+    error: string | null
+  }[]
+}
+
+export interface ScrapeJob {
+  job_id: string
+  url: string
+  display_name: string
+  kind: 'url' | 'search' | 'product'
+  status: 'queued' | 'running' | 'done' | 'failed'
+  message: string
+  dataset_id: string | null
+  report: ScrapeReport | SearchReport | ProductScrapeReport | null
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
 export interface RunStatus {
   run_id: string
   dataset_id: string
@@ -273,6 +363,12 @@ export interface RunReport {
     weight: { bin_start: number; bin_end: number; count: number }[]
     rating: { rating: number; count: number }[]
   }
+  domain: {
+    rating_gap: number | null
+    reference_gap: number | null
+    ratio: number | null
+    warning: string | null
+  }
   drivers: {
     delta: number
     reviews: { review_id: string; product_id: string; contribution: number; w: number; s: number; rating: number }[]
@@ -376,6 +472,28 @@ export const api = {
   health: () => request<Health>('/health'),
   instrument: () => request<InstrumentCard>('/instrument'),
   catalogue: () => request<Catalogue>('/datasets'),
+  scrapeTargets: () => request<ScrapeTargets>('/scrape/targets'),
+  scrapeStart: (body: {
+    url: string
+    display_name: string
+    licence: string
+    licence_source: string
+    max_pages?: number
+    delay?: number
+  }) =>
+    post<ScrapeJob>('/scrape', body),
+  storefronts: () => request<Storefronts>('/scrape/storefronts'),
+  productSearch: (query: string, refresh = false) =>
+    post<ScrapeJob>('/scrape/search', { query, refresh }),
+  productScrape: (body: {
+    selections: { site_id: string; product_id: string }[]
+    query?: string
+    display_name?: string
+    max_reviews?: number
+  }) => post<ScrapeJob>('/scrape/product', body),
+  scrapeJob: (jobId: string) => request<ScrapeJob>(`/scrape/${jobId}`),
+  scrapeHistory: () => request<ScrapeJob[]>('/scrape'),
+
   upload: (form: FormData) =>
     request<DatasetCard>('/datasets/upload', { method: 'POST', body: form }),
 

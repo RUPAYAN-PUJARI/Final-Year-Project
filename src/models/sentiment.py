@@ -34,7 +34,8 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, classification_report, f1_score
 from sklearn.pipeline import Pipeline
 
-from src.models.text_linear import tfidf_logistic
+from src.models import text_backend
+from src.models.text_backend import tfidf_logistic
 
 from src.config import Config
 from src.logging_conf import get_logger, timed
@@ -101,35 +102,18 @@ class SentimentModel:
 
     def _fit_transformer(self, texts: list[str], y: np.ndarray, *, seed: int) -> None:  # pragma: no cover
         import torch
-        from torch.utils.data import DataLoader, TensorDataset
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        
 
         torch.manual_seed(seed)
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = text_backend.pick_device()
         log.info("fine-tuning %s for sentiment on %s (%d examples)", self.base_model, device, len(texts))
 
-        self._tokenizer = AutoTokenizer.from_pretrained(self.base_model)
-        self._torch_model = AutoModelForSequenceClassification.from_pretrained(
-            self.base_model, num_labels=3
-        ).to(device)
-
-        enc = self._tokenizer(texts, truncation=True, max_length=256, padding="max_length", return_tensors="pt")
-        ds = TensorDataset(enc["input_ids"], enc["attention_mask"], torch.tensor(y, dtype=torch.long))
-        loader = DataLoader(ds, batch_size=16, shuffle=True)
-
-        opt = torch.optim.AdamW(self._torch_model.parameters(), lr=2e-5)
-        self._torch_model.train()
+        self._tokenizer, self._torch_model = text_backend.load_backbone(self.base_model, 3, device)
+        loader = text_backend.make_loader(self._tokenizer, texts, y)
+        opt = text_backend.make_optimiser(self._torch_model)
         for epoch in range(3):
-            total = 0.0
-            for ids, mask, labels in loader:
-                opt.zero_grad()
-                out = self._torch_model(
-                    input_ids=ids.to(device), attention_mask=mask.to(device), labels=labels.to(device)
-                )
-                out.loss.backward()
-                opt.step()
-                total += float(out.loss)
-            log.info("epoch %d mean loss %.4f", epoch + 1, total / max(len(loader), 1))
+            log.info("epoch %d mean loss %.4f", epoch + 1, text_backend.train_epoch(self._torch_model, loader, opt, device))
         self._torch_model.eval()
 
     # -- inference ---------------------------------------------------------
@@ -165,36 +149,13 @@ class SentimentModel:
     # -- persistence -------------------------------------------------------
 
     def save(self, path: Path) -> None:
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "meta.json").write_text(
-            json.dumps({"backend": self.backend, "base_model": self.base_model}), encoding="utf-8"
-        )
-        if self.backend == "linear":
-            import joblib
-
-            joblib.dump(self._pipeline, path / "pipeline.joblib")
-        else:  # pragma: no cover
-            self._torch_model.save_pretrained(path / "hf")
-            self._tokenizer.save_pretrained(path / "hf")
+        text_backend.save_text_model(self, path)
 
     @classmethod
     def load(cls, path: Path) -> "SentimentModel":
         meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
         model = cls(backend=meta["backend"], base_model=meta["base_model"])
-        if model.backend == "linear":
-            import joblib
-
-            model._pipeline = joblib.load(path / "pipeline.joblib")
-        else:  # pragma: no cover
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-            model._tokenizer = AutoTokenizer.from_pretrained(path / "hf")
-            model._torch_model = AutoModelForSequenceClassification.from_pretrained(path / "hf")
-            model._torch_model.eval()
-            if torch.cuda.is_available():
-                model._torch_model = model._torch_model.cuda()
-        return model
+        return text_backend.restore_backend(model, path)
 
 
 # ---------------------------------------------------------------------------

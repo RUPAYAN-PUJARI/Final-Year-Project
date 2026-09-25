@@ -3,11 +3,18 @@
 Two properties that are easy to claim in a docstring and easy to break in a
 refactor, so both are checked mechanically.
 
-**Isolation (BUILD_SPEC §12.4).** The analysis pipeline must not import
+**Isolation (BUILD_SPEC §12.4).** The analysis pipeline must not *depend on*
 `src.scraping`. Asserted by walking the AST of every core module rather than by
-trusting a comment: delete `src/scraping/` and an audit still runs. That matters
-more under SPEC_v3, where live scraping is out of scope entirely and this
-package exists only to give the sandbox test harness something to test.
+trusting a comment: delete `src/scraping/` and an audit still runs.
+
+Two modules deliberately offer scraping to the user — `cli.py` and the
+`/api/v1/scrape` route — and they are held to the weaker rule that makes the
+guarantee real: they may *name* the scraper, but only from inside the command
+or handler that scrapes, never at module level. An import that costs nothing
+until you call it is the difference between "the app offers a scrape screen"
+and "every analysis needs BeautifulSoup installed". Both are then checked
+again against a real interpreter, since an AST rule is only as good as its
+list of exceptions.
 
 **Offline by default (task §1).** No test outside the `live` marker may open a
 socket, and `pyproject.toml` must deselect `live` by default. A suite that
@@ -32,7 +39,29 @@ CORE_PACKAGES = (
     "aggregation", "api", "data", "datasets", "experiments", "explain", "features", "models", "runs",
 )
 #: Single modules that are part of it too.
-CORE_MODULES = ("instrument.py", "cli.py", "artifacts.py", "config.py")
+CORE_MODULES = ("instrument.py", "artifacts.py", "config.py")
+
+#: The two places allowed to reach the scraper from inside a function: the CLI
+#: command and the HTTP route that start one. Everything else, at any depth,
+#: must not name it at all.
+SCRAPE_ENTRY_POINTS = ("cli.py", "api/routes/scrape.py")
+
+
+def top_level_imports_of(path: Path) -> set[str]:
+    """Only what importing the module actually pulls in.
+
+    A function-local import costs nothing until that function is called, which
+    is the difference between "the CLI offers a scrape command" and "every CLI
+    invocation needs BeautifulSoup".
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+    return found
 
 
 def imports_of(path: Path) -> set[str]:
@@ -48,10 +77,12 @@ def imports_of(path: Path) -> set[str]:
 
 class TestScraperIsolation:
     def test_core_pipeline_does_not_import_scraping(self) -> None:
+        """No core module may name the scraper at all — bar the two entry points."""
         offenders = [
-            f"{module.relative_to(SRC)} imports {name}"
+            f"{module.relative_to(SRC).as_posix()} imports {name}"
             for package in CORE_PACKAGES
             for module in (SRC / package).rglob("*.py")
+            if module.relative_to(SRC).as_posix() not in SCRAPE_ENTRY_POINTS
             for name in imports_of(module)
             if name.startswith("src.scraping")
         ]
@@ -60,9 +91,54 @@ class TestScraperIsolation:
             "(BUILD_SPEC §12.4): " + "; ".join(offenders)
         )
 
+    def test_nothing_imports_the_scraper_at_module_level(self) -> None:
+        """Including the entry points. This is what keeps the dependency optional.
+
+        A module-level import runs on import, so one of these would drag the
+        HTML stack into every CLI invocation and every API start-up — the
+        coupling §12.4 forbids, arriving through the back door.
+        """
+        offenders = [
+            f"{module.relative_to(SRC).as_posix()} imports {name}"
+            for package in CORE_PACKAGES
+            for module in (SRC / package).rglob("*.py")
+            for name in top_level_imports_of(module)
+            if name.startswith("src.scraping")
+        ]
+        offenders += [
+            f"{name_file} imports {name}"
+            for name_file in CORE_MODULES
+            for name in top_level_imports_of(SRC / name_file)
+            if name.startswith("src.scraping")
+        ]
+        assert not offenders, "module-level scraper imports: " + "; ".join(offenders)
+
     def test_the_entry_points_do_not_import_scraping(self) -> None:
         for module in CORE_MODULES:
             assert not any(n.startswith("src.scraping") for n in imports_of(SRC / module)), module
+
+    @pytest.mark.parametrize("entry", ["src.cli", "src.api.main"])
+    def test_importing_an_entry_point_does_not_pull_in_the_scraper(self, entry: str) -> None:
+        """The same guarantee as above, checked against a real interpreter.
+
+        The AST rule is only as good as its exception list; this one holds
+        however the import is spelled. Both entry points offer a scrape and
+        neither may load one to do it.
+        """
+        import subprocess
+        import sys
+
+        probe = (
+            f"import sys; import {entry}; "
+            "leaked = [m for m in sys.modules if m.startswith('src.scraping')]; "
+            "print('LEAKED' if leaked else 'CLEAN', leaked)"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True, cwd=SRC.parent
+        )
+        assert "CLEAN" in out.stdout, (
+            f"importing {entry} loaded the scraper: {out.stdout} {out.stderr[-300:]}"
+        )
 
     def test_scraper_may_import_the_core(self) -> None:
         """The dependency is allowed to point this way — the scraper reuses the

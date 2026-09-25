@@ -26,7 +26,8 @@ import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
 
-from src.models.text_linear import tfidf_logistic
+from src.models import text_backend
+from src.models.text_backend import tfidf_logistic
 
 from src.config import Config
 from src.logging_conf import get_logger
@@ -79,36 +80,20 @@ class TextCredibilityModel:
     ) -> None:
         import torch
         from sklearn.metrics import roc_auc_score
-        from torch.utils.data import DataLoader, TensorDataset
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        
 
         torch.manual_seed(self.cfg.seed)
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = text_backend.pick_device()
         log.info("fine-tuning %s for credibility on %s (%d examples)", self.base_model, device, len(texts))
 
-        self._tokenizer = AutoTokenizer.from_pretrained(self.base_model)
-        self._torch_model = AutoModelForSequenceClassification.from_pretrained(
-            self.base_model, num_labels=2
-        ).to(device)
-
-        enc = self._tokenizer(texts, truncation=True, max_length=256, padding="max_length", return_tensors="pt")
-        loader = DataLoader(
-            TensorDataset(enc["input_ids"], enc["attention_mask"], torch.tensor(y, dtype=torch.long)),
-            batch_size=16,
-            shuffle=True,
-        )
-        opt = torch.optim.AdamW(self._torch_model.parameters(), lr=2e-5)
+        self._tokenizer, self._torch_model = text_backend.load_backbone(self.base_model, 2, device)
+        loader = text_backend.make_loader(self._tokenizer, texts, y)
+        opt = text_backend.make_optimiser(self._torch_model)
 
         best_auc, best_state, patience = -1.0, None, 0
         for epoch in range(3):
-            self._torch_model.train()
-            for ids, mask, labels in loader:
-                opt.zero_grad()
-                out = self._torch_model(
-                    input_ids=ids.to(device), attention_mask=mask.to(device), labels=labels.to(device)
-                )
-                out.loss.backward()
-                opt.step()
+            text_backend.train_epoch(self._torch_model, loader, opt, device)
 
             if validation is None:
                 continue
@@ -155,17 +140,7 @@ class TextCredibilityModel:
     # -- persistence -------------------------------------------------------
 
     def save(self, path: Path) -> None:
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "meta.json").write_text(
-            json.dumps({"backend": self.backend, "base_model": self.base_model}), encoding="utf-8"
-        )
-        if self.backend == "linear":
-            import joblib
-
-            joblib.dump(self._pipeline, path / "pipeline.joblib")
-        else:  # pragma: no cover
-            self._torch_model.save_pretrained(path / "hf")
-            self._tokenizer.save_pretrained(path / "hf")
+        text_backend.save_text_model(self, path)
 
     @classmethod
     def load(cls, path: Path, cfg: Config) -> "TextCredibilityModel":
@@ -175,17 +150,4 @@ class TextCredibilityModel:
             )
         meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
         model = cls(cfg, backend=meta["backend"])
-        if model.backend == "linear":
-            import joblib
-
-            model._pipeline = joblib.load(path / "pipeline.joblib")
-        else:  # pragma: no cover
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-            model._tokenizer = AutoTokenizer.from_pretrained(path / "hf")
-            model._torch_model = AutoModelForSequenceClassification.from_pretrained(path / "hf")
-            model._torch_model.eval()
-            if torch.cuda.is_available():
-                model._torch_model = model._torch_model.cuda()
-        return model
+        return text_backend.restore_backend(model, path)

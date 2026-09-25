@@ -2,43 +2,43 @@
   "rows": [
     {
       "system": "TrustLens (linear)",
-      "accuracy": 0.864,
-      "macro_f1": 0.6690709231802455,
-      "weighted_f1": 0.865187466487733,
-      "f1_negative": 0.7185840707964601,
-      "f1_neutral": 0.35111876075731496,
-      "f1_positive": 0.9375099379869614
+      "accuracy": 0.857,
+      "macro_f1": 0.655130042908539,
+      "weighted_f1": 0.8586339549329298,
+      "f1_negative": 0.6981132075471698,
+      "f1_neutral": 0.33444816053511706,
+      "f1_positive": 0.9328287606433302
     },
     {
       "system": "twitter-roberta (off-the-shelf)",
-      "accuracy": 0.87425,
-      "macro_f1": 0.5808138192473677,
-      "weighted_f1": 0.8531815634218289,
-      "f1_negative": 0.7271386430678466,
-      "f1_neutral": 0.06875,
-      "f1_positive": 0.9465528146742568
+      "accuracy": 0.8715,
+      "macro_f1": 0.590841139649477,
+      "weighted_f1": 0.8536202672693917,
+      "f1_negative": 0.7127158555729984,
+      "f1_neutral": 0.11560693641618497,
+      "f1_positive": 0.9442006269592477
     },
     {
       "system": "VADER",
-      "accuracy": 0.8275,
-      "macro_f1": 0.49604937024293916,
-      "weighted_f1": 0.7933712703572933,
-      "f1_negative": 0.5331905781584583,
-      "f1_neutral": 0.048484848484848485,
-      "f1_positive": 0.9064726840855107
+      "accuracy": 0.8245,
+      "macro_f1": 0.4774117044308923,
+      "weighted_f1": 0.7879986365213941,
+      "f1_negative": 0.49074074074074076,
+      "f1_neutral": 0.03614457831325301,
+      "f1_positive": 0.9053497942386831
     },
     {
       "system": "TextBlob",
-      "accuracy": 0.78875,
-      "macro_f1": 0.4797086746840434,
-      "weighted_f1": 0.7743399969220279,
-      "f1_negative": 0.41947565543071164,
-      "f1_neutral": 0.12438625204582651,
-      "f1_positive": 0.895264116575592
+      "accuracy": 0.7775,
+      "macro_f1": 0.45397154512203514,
+      "weighted_f1": 0.762030112738669,
+      "f1_negative": 0.34877384196185285,
+      "f1_neutral": 0.12539184952978055,
+      "f1_positive": 0.8877489438744719
     }
   ],
-  "verdict": "The trained model beats every baseline by +0.0883 macro-F1.",
+  "verdict": "The trained model beats every baseline by +0.0643 macro-F1.",
   "notes": [
-    "Scored on a seeded 4,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows."
+    "Scored on a seeded 2,000-review subsample of the test split: the off-the-shelf transformer takes minutes per thousand reviews on CPU. Every system saw the same rows."
   ]
 }

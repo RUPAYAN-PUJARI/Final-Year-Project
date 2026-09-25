@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src import __version__
 from src.api.deps import get_manager, get_settings
-from src.api.routes import compare, datasets, runs, system
+from src.api.routes import compare, datasets, runs, scrape, system
 from src.logging_conf import get_logger, setup_logging
 
 log = get_logger(__name__)
@@ -77,6 +77,7 @@ app.include_router(system.router, prefix=API_PREFIX)
 app.include_router(datasets.router, prefix=API_PREFIX)
 app.include_router(runs.router, prefix=API_PREFIX)
 app.include_router(compare.router, prefix=API_PREFIX)
+app.include_router(scrape.router, prefix=API_PREFIX)
 
 
 @app.get("/", include_in_schema=False)

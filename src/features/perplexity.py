@@ -29,7 +29,6 @@ fails and says so.
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
 from typing import Callable
@@ -40,6 +39,7 @@ import pandas as pd
 from src import artifacts
 from src.compat import HAS_TORCH, HAS_TRANSFORMERS
 from src.config import Config
+from src.features.base import content_hash
 from src.logging_conf import get_logger, timed
 
 log = get_logger(__name__)
@@ -152,10 +152,8 @@ KEY = "text_key"
 
 
 def text_keys(bodies: pd.Series) -> pd.Series:
-    """Stable content hash of each body. Not `hash()`, which is salted per process."""
-    return bodies.astype("string").fillna("").map(
-        lambda text: hashlib.blake2b(text.encode("utf-8"), digest_size=12).hexdigest()
-    )
+    """Cache keys for a column of bodies. The rule itself lives in `base`."""
+    return bodies.astype("string").fillna("").map(content_hash)
 
 
 def load_cache(cfg: Config) -> pd.DataFrame:

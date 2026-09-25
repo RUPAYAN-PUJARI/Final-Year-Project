@@ -117,3 +117,91 @@ class RunStatus(BaseModel):
 
 class CompareRequest(BaseModel):
     run_ids: list[str] = Field(min_length=2)
+
+
+class ScrapeRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    display_name: str = Field(min_length=2, max_length=80)
+    licence: str = Field(min_length=2, max_length=200)
+    licence_source: str = Field(min_length=2, max_length=200)
+    max_pages: int | None = Field(default=None, ge=1, le=500)
+    delay: float | None = Field(default=None, ge=0.0, le=30.0)
+
+
+class ScrapeTarget(BaseModel):
+    name: str
+    url: str
+    licence: str
+    licence_source: str
+    is_placeholder: bool
+
+
+class ScrapeTargets(BaseModel):
+    max_pages: int
+    delay: float
+    targets: list[ScrapeTarget]
+
+
+class Storefront(BaseModel):
+    id: str
+    name: str
+    url: str
+    dialect: str
+    licence: str
+    licence_source: str
+
+
+class Storefronts(BaseModel):
+    storefronts: list[Storefront]
+    max_reviews_per_product: int
+
+
+class ProductSearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=120)
+    refresh: bool = False
+
+
+class ProductHit(BaseModel):
+    site_id: str
+    site_name: str
+    product_id: str
+    name: str
+    review_count: int | None
+    brand: str
+    category: str
+    key: str
+    score: float
+
+
+class SiteOutcome(BaseModel):
+    site_id: str
+    site_name: str
+    products_seen: int
+    matches: int
+    error: str | None
+
+
+class ProductSelection(BaseModel):
+    site_id: str = Field(min_length=1, max_length=64)
+    product_id: str = Field(min_length=1, max_length=200)
+
+
+class ProductScrapeRequest(BaseModel):
+    selections: list[ProductSelection] = Field(min_length=1, max_length=10)
+    query: str = Field(default="", max_length=120)
+    display_name: str = Field(default="", max_length=120)
+    max_reviews: int | None = Field(default=None, ge=10, le=20000)
+
+
+class ScrapeJobStatus(BaseModel):
+    job_id: str
+    url: str
+    display_name: str
+    kind: Literal["url", "search", "product"] = "url"
+    status: Literal["queued", "running", "done", "failed"]
+    message: str
+    dataset_id: str | None
+    report: dict[str, Any] | None
+    error: str | None
+    started_at: str
+    finished_at: str | None

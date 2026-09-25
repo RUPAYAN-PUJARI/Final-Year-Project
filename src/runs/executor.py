@@ -64,6 +64,7 @@ class Reporter:
         self.store, self.run_id = store, run_id
         self.current = "loading"
         self._last = 0.0
+        self._message: str | None = None
 
     def stage(self, name: str, message: str) -> None:
         self.current = name
@@ -83,9 +84,14 @@ class Reporter:
 
     def _write(self, progress: float, message: str, force: bool = False) -> None:
         now = time.monotonic()
-        if force or now - self._last >= 1.0:
+        # The rate limit exists to stop fine-grained fraction updates hammering
+        # the store. A *new* sub-step is news, so it is written immediately:
+        # otherwise a burst of quick steps (everything cached) is swallowed and
+        # the bar shows a stale message for the length of the slowest one.
+        if force or message != self._message or now - self._last >= 1.0:
             self.store.update(self.run_id, stage=self.current, progress=round(progress, 4), message=message)
             self._last = now
+            self._message = message
 
 
 def execute(cfg: Config, store: RunStore, run_id: str, instrument: Instrument | None = None) -> dict:
@@ -176,6 +182,7 @@ def build_report(
         "verdict": analysis.verdict(cfg, scored),
         "strip": analysis.strip(scored["w"].to_numpy()),
         "histograms": analysis.histograms(scored),
+        "domain": analysis.domain_shift(cfg, scored),
         "drivers": analysis.drivers(scored),
         "timeline": analysis.timeline(scored, features),
         "network": analysis.network(cfg, scored),

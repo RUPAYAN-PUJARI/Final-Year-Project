@@ -84,6 +84,9 @@ function jitter(index: number): number {
 }
 
 export function DensityStrip({ weights, height = 108, showAxis = true, compact = false }: Props) {
+  // A report without a strip is a report worth showing anyway: render nothing
+  // here rather than throwing and taking the whole view down with it.
+  const ticks = Array.isArray(weights) ? weights : []
   const [wrapRef, { width }] = useMeasure<HTMLDivElement>()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const reducedMotion = usePrefersReducedMotion()
@@ -114,7 +117,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
     let cancelled = false
     const drawUpTo = (limit: number) => {
       for (let i = 0; i < limit; i++) {
-        const w = weights[i]
+        const w = ticks[i]
         const x = padding + Math.max(0, Math.min(1, w)) * usable
         const y = 4 + jitter(i) * span
         ctx.strokeStyle = `rgba(${rampColor(w, ramp)}, 0.5)`
@@ -126,20 +129,20 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
       }
     }
 
-    if (reducedMotion || weights.length < 400) {
-      drawUpTo(weights.length)
+    if (reducedMotion || ticks.length < 400) {
+      drawUpTo(ticks.length)
       return
     }
 
     // Ticks arrive in a few frames rather than all at once: it reads as the
     // corpus being measured, and keeps a 6,000-tick draw off the first paint.
     let drawn = 0
-    const step = Math.ceil(weights.length / 12)
+    const step = Math.ceil(ticks.length / 12)
     const tick = () => {
       if (cancelled) return
-      const next = Math.min(drawn + step, weights.length)
+      const next = Math.min(drawn + step, ticks.length)
       for (let i = drawn; i < next; i++) {
-        const w = weights[i]
+        const w = ticks[i]
         const x = padding + Math.max(0, Math.min(1, w)) * usable
         const y = 4 + jitter(i) * span
         ctx.strokeStyle = `rgba(${rampColor(w, ramp)}, 0.5)`
@@ -150,7 +153,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
         ctx.stroke()
       }
       drawn = next
-      if (drawn < weights.length) requestAnimationFrame(tick)
+      if (drawn < ticks.length) requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
     return () => {
@@ -167,7 +170,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
     setHover({ x, w, nearby })
   }
 
-  if (weights.length === 0) {
+  if (ticks.length === 0) {
     return (
       <div className="text-xs text-muted py-6 text-center border border-dashed border-rule rounded-[2px]">
         No weights to plot.
@@ -188,7 +191,7 @@ export function DensityStrip({ weights, height = 108, showAxis = true, compact =
           ref={canvasRef}
           style={{ width: '100%', height: bandHeight }}
           role="img"
-          aria-label={`Credibility density strip: ${weights.length} reviews positioned by credibility weight from 0 on the left to 1 on the right.`}
+          aria-label={`Credibility density strip: ${ticks.length} reviews positioned by credibility weight from 0 on the left to 1 on the right.`}
         />
         {/* Midline: the hard-filter threshold, for reference only. */}
         <div

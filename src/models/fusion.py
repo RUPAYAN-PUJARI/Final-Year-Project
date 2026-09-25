@@ -27,8 +27,9 @@ Where each piece is fitted, and why
   That is the §13 failure mode "ECE high despite good AUC".
 * **Reporting**: the test split, once.
 
-The credibility weight is ``w = 1 − P(manipulated)``, clipped into
-``[weight_floor, 1]``.
+The credibility weight is ``w = 1 − P(manipulated)``, bounded by what the
+calibration split can resolve (:func:`certainty_bounds`) so that it never
+reaches 0 or 1.
 """
 
 from __future__ import annotations
@@ -64,6 +65,40 @@ LABEL_CAPTION = (
 )
 
 
+def certainty_bounds(raw: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """How far from 0 and 1 a calibrated probability is entitled to go.
+
+    Isotonic regression reports the observed frequency of each bucket, so a
+    terminal bucket that happens to be pure lands on exactly 0 or 1 and the
+    interface shows absolute certainty. No finite sample supports that: k
+    positives out of k justify at most k/(k+1) (Laplace's rule of succession).
+    The bound is derived from the size of the terminal buckets, so more
+    evidence still earns a firmer claim — it just never earns certainty.
+    """
+    raw = np.asarray(raw, dtype="float64")
+    y = np.asarray(y, dtype="int64")
+    if raw.size == 0:
+        return 0.0, 1.0
+    order = np.argsort(raw)
+    y_sorted = y[order]
+
+    def run_length(values: np.ndarray, want: int) -> int:
+        """How many consecutive reviews at this end share one label."""
+        k = 0
+        for value in values:
+            if value != want:
+                break
+            k += 1
+        return k
+
+    top = run_length(y_sorted[::-1], 1)
+    bottom = run_length(y_sorted, 0)
+    hi = top / (top + 1) if top else 1.0
+    lo = 1 / (bottom + 1) if bottom else 0.0
+    # Never invert, and never widen beyond the unit interval.
+    return float(min(lo, hi)), float(max(lo, hi))
+
+
 def _assert_two_inputs(z: np.ndarray) -> None:
     """Guardrail §12.3, checked at runtime.
 
@@ -95,7 +130,8 @@ class CredibilityBundle:
     text: TextCredibilityModel
     fusion: LogisticRegression
     calibrator: IsotonicRegression
-    weight_floor: float
+    #: (low, high) limits on the calibrated probability — see `certainty_bounds`.
+    bounds: tuple[float, float] = (0.0, 1.0)
 
     def branch_scores(
         self, features: pd.DataFrame, texts: list[str], *, p_text: np.ndarray | None = None
@@ -106,13 +142,16 @@ class CredibilityBundle:
         z = np.column_stack([p_tab, p_text])
         _assert_two_inputs(z)
         fused = self.fusion.predict_proba(z)[:, 1]
-        calibrated = np.clip(self.calibrator.predict(fused), 0.0, 1.0)
+        lo, hi = self.bounds
+        # Clamped to what the calibration split can actually resolve, so a
+        # weight never reads as absolute certainty (see `certainty_bounds`).
+        calibrated = np.clip(self.calibrator.predict(fused), lo, hi)
         return {
             "p_tabular": p_tab,
             "p_text": np.asarray(p_text, dtype="float64"),
             "p_fused_raw": fused,
             "p_manipulated": calibrated,
-            "w": np.clip(1.0 - calibrated, self.weight_floor, 1.0),
+            "w": 1.0 - calibrated,
         }
 
     def save(self, directory: Path) -> None:
@@ -121,7 +160,7 @@ class CredibilityBundle:
         directory.mkdir(parents=True, exist_ok=True)
         self.tabular.save(directory / "tabular.joblib")
         joblib.dump(
-            {"fusion": self.fusion, "calibrator": self.calibrator, "weight_floor": self.weight_floor},
+            {"fusion": self.fusion, "calibrator": self.calibrator, "bounds": self.bounds},
             directory / "fusion.joblib",
         )
 
@@ -135,7 +174,7 @@ class CredibilityBundle:
             text=text,
             fusion=payload["fusion"],
             calibrator=payload["calibrator"],
-            weight_floor=payload["weight_floor"],
+            bounds=tuple(payload.get("bounds", (0.0, 1.0))),
         )
 
 
@@ -169,12 +208,14 @@ def fit_bundle(
 
         z_cal = np.column_stack([tabular.predict_proba(calibration.X), calibration.p_text])
         _assert_two_inputs(z_cal)
+        raw_cal = fusion.predict_proba(z_cal)[:, 1]
         calibrator = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(
-            fusion.predict_proba(z_cal)[:, 1], calibration.y
+            raw_cal, calibration.y
         )
+        bounds = certainty_bounds(raw_cal, calibration.y)
         meta["features"] = train.X.shape[1]
 
-    bundle = CredibilityBundle(tabular, text, fusion, calibrator, cfg.credibility.weight_floor)
+    bundle = CredibilityBundle(tabular, text, fusion, calibrator, bounds)
     scores = bundle.branch_scores(test.X, [], p_text=test.p_text)
     fused = evaluate_binary(test.y, scores["p_manipulated"])
     metrics = {

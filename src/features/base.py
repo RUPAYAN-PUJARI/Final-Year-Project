@@ -30,6 +30,7 @@ input is not actually there (SPEC_v3 §2.1).
 
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from typing import Self, Sequence
 
@@ -241,6 +242,23 @@ class EmbeddingAwareExtractor(FeatureExtractor):
         self.cfg = cfg
         self.embeddings = embeddings
         self.embedding_ids = embedding_ids
+
+
+#: Digest width for content-addressed cache keys. 12 bytes is ample to key a
+#: corpus and keeps the parquet index small.
+CONTENT_HASH_BYTES = 12
+
+
+def content_hash(text: str) -> str:
+    """Stable hash of a review body, used to key every content-addressed cache.
+
+    Not `hash()`, which is salted per process and so would miss on every run.
+
+    Stated once because the embedding and perplexity caches must agree on it:
+    were the two ever to drift apart, each would silently stop finding entries
+    the other had written and quietly recompute the whole corpus.
+    """
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=CONTENT_HASH_BYTES).hexdigest()
 
 
 def _finite(s: pd.Series) -> np.ndarray:

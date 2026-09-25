@@ -1,147 +1,147 @@
 {
-  "roc_auc": 0.9844099928053754,
-  "pr_auc": 0.928642032508759,
-  "f1": 0.8819804260218768,
-  "precision": 0.9228915662650602,
-  "recall": 0.844542447629548,
-  "ece": 0.0037113085274981896,
-  "mce": 0.22241462437762805,
-  "brier": 0.014867033528357823,
+  "roc_auc": 0.9840658973329387,
+  "pr_auc": 0.9351612153309211,
+  "f1": 0.8971650917176209,
+  "precision": 0.9539007092198581,
+  "recall": 0.8467995802728226,
+  "ece": 0.002580518641214673,
+  "mce": 0.14151763812750023,
+  "brier": 0.014085310276836816,
   "threshold": 0.5,
-  "n": 11015,
-  "positive_rate": 0.08234226055379029,
+  "n": 11061,
+  "positive_rate": 0.0861585751740349,
   "n_features": 34,
-  "n_train": 32471,
-  "n_calibration": 10862,
-  "n_test": 11015,
+  "n_train": 32429,
+  "n_calibration": 10858,
+  "n_test": 11061,
   "tabular_backend": "lightgbm",
   "text_backend": "linear",
   "fusion_coefficients": {
-    "p_tabular": 7.807241377196042,
-    "p_text": 4.80172506408311,
-    "intercept": -5.702099206738981
+    "p_tabular": 7.753162671550342,
+    "p_text": 4.880661755169811,
+    "intercept": -5.642202299859434
   },
   "weight_range": [
-    0.0,
-    1.0,
-    0.9161072073407235
+    0.001890359168241984,
+    0.9992389649923896,
+    0.9143546576517145
   ],
   "branches": {
     "tabular_only": {
-      "roc_auc": 0.9883434213689507,
-      "pr_auc": 0.9353259490789463,
-      "f1": 0.8382045929018789,
-      "precision": 0.7958374628344896,
-      "recall": 0.8853362734288864,
-      "ece": 0.018095473847412988,
-      "mce": 0.4178006465340111,
-      "brier": 0.02114192186504705,
+      "roc_auc": 0.9871854070477458,
+      "pr_auc": 0.9401629592807599,
+      "f1": 0.8535480624056366,
+      "precision": 0.8201160541586073,
+      "recall": 0.8898216159496327,
+      "ece": 0.017901890319198394,
+      "mce": 0.4851349760525711,
+      "brier": 0.020414488978161113,
       "threshold": 0.5,
-      "n": 11015,
-      "positive_rate": 0.08234226055379029
+      "n": 11061,
+      "positive_rate": 0.0861585751740349
     },
     "text_only": {
-      "roc_auc": 0.7740081867757654,
-      "pr_auc": 0.5391982233069321,
-      "f1": 0.5406859448554135,
-      "precision": 0.6931034482758621,
-      "recall": 0.4432194046306505,
-      "ece": 0.045483175402641365,
-      "mce": 0.3640571558632715,
-      "brier": 0.057352465171658366,
+      "roc_auc": 0.8060409279674583,
+      "pr_auc": 0.6284873542505771,
+      "f1": 0.631578947368421,
+      "precision": 0.7457142857142857,
+      "recall": 0.5477439664218258,
+      "ece": 0.04295363025438713,
+      "mce": 0.36698577455591563,
+      "brier": 0.05261871440061243,
       "threshold": 0.5,
-      "n": 11015,
-      "positive_rate": 0.08234226055379029
+      "n": 11061,
+      "positive_rate": 0.0861585751740349
     },
     "fused_uncalibrated": {
-      "roc_auc": 0.9846203450365599,
-      "pr_auc": 0.9363072470925238,
-      "f1": 0.8714902807775378,
-      "precision": 0.8539682539682539,
-      "recall": 0.8897464167585446,
-      "ece": 0.008368134406573987,
-      "mce": 0.5096280090984782,
-      "brier": 0.016881726961593332,
+      "roc_auc": 0.9847768964023801,
+      "pr_auc": 0.944072643640579,
+      "f1": 0.8777720474471377,
+      "precision": 0.8630831643002028,
+      "recall": 0.8929695697796433,
+      "ece": 0.008219513420165669,
+      "mce": 0.4556072854787721,
+      "brier": 0.015983111499935126,
       "threshold": 0.5,
-      "n": 11015,
-      "positive_rate": 0.08234226055379029
+      "n": 11061,
+      "positive_rate": 0.0861585751740349
     }
   },
   "feature_importance": [
     {
       "feature": "rel_max_cosine",
-      "importance": 1310.0,
-      "share": 0.08733333333333333
-    },
-    {
-      "feature": "ling_rating_text_mismatch",
-      "importance": 969.0,
-      "share": 0.0646
+      "importance": 1290.0,
+      "share": 0.086
     },
     {
       "feature": "beh_days_after_first_review",
-      "importance": 936.0,
-      "share": 0.0624
+      "importance": 970.0,
+      "share": 0.06466666666666666
     },
     {
       "feature": "ling_perplexity",
-      "importance": 883.0,
-      "share": 0.058866666666666664
+      "importance": 952.0,
+      "share": 0.06346666666666667
     },
     {
-      "feature": "ling_length_tokens",
-      "importance": 864.0,
-      "share": 0.0576
+      "feature": "ling_rating_text_mismatch",
+      "importance": 926.0,
+      "share": 0.061733333333333335
     },
     {
       "feature": "rel_product_degree",
-      "importance": 835.0,
-      "share": 0.05566666666666667
-    },
-    {
-      "feature": "tmp_arrival_zscore",
-      "importance": 775.0,
-      "share": 0.051666666666666666
+      "importance": 836.0,
+      "share": 0.055733333333333336
     },
     {
       "feature": "tmp_bimodality",
-      "importance": 724.0,
-      "share": 0.048266666666666666
+      "importance": 777.0,
+      "share": 0.0518
+    },
+    {
+      "feature": "tmp_arrival_zscore",
+      "importance": 765.0,
+      "share": 0.051
     },
     {
       "feature": "ling_readability",
-      "importance": 714.0,
-      "share": 0.0476
+      "importance": 759.0,
+      "share": 0.0506
     },
     {
       "feature": "ling_specificity",
-      "importance": 682.0,
-      "share": 0.04546666666666667
+      "importance": 700.0,
+      "share": 0.04666666666666667
     },
     {
       "feature": "tmp_rating_entropy",
-      "importance": 656.0,
-      "share": 0.04373333333333333
+      "importance": 699.0,
+      "share": 0.0466
     },
     {
       "feature": "ling_type_token_ratio",
-      "importance": 650.0,
-      "share": 0.043333333333333335
-    },
-    {
-      "feature": "ling_avg_sentence_len",
-      "importance": 648.0,
-      "share": 0.0432
+      "importance": 679.0,
+      "share": 0.04526666666666666
     },
     {
       "feature": "ling_burstiness",
-      "importance": 647.0,
-      "share": 0.043133333333333336
+      "importance": 678.0,
+      "share": 0.0452
     },
     {
       "feature": "beh_reviewer_avg_length",
-      "importance": 616.0,
-      "share": 0.04106666666666667
+      "importance": 658.0,
+      "share": 0.043866666666666665
+    },
+    {
+      "feature": "ling_length_tokens",
+      "importance": 658.0,
+      "share": 0.043866666666666665
+    },
+    {
+      "feature": "ling_avg_sentence_len",
+      "importance": 643.0,
+      "share": 0.042866666666666664
     }
   ]
 }

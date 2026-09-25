@@ -64,7 +64,9 @@ class StubInstrument:
             progress(1.0, "credibility model")
         # Deterministic pseudo-scores: long reviews are trusted, short ones are not.
         lengths = frame["body"].str.len().to_numpy(dtype="float64")
-        w = np.clip(lengths / max(lengths.max(), 1.0), 0.02, 1.0)
+        # Bounded away from both ends, like a calibrated bundle: no finite
+        # sample supports a weight of exactly 0 or exactly 1.
+        w = np.clip(lengths / max(lengths.max(), 1.0), 0.02, 0.98)
         scored = frame.assign(
             s=(frame["rating"].to_numpy() - 3.0) / 2.0,
             p_tabular=1 - w,
@@ -213,6 +215,19 @@ class TestRunLifecycle:
         assert report["plan"]["tier"]["level"] in ("high", "moderate", "low")
         assert report["instrument"]["id"] == StubInstrument.id
         assert pytest.approx(report["drivers"]["delta"], abs=1e-9) == report["verdict"]["manipulation_index"]
+        # The domain-shift check travels with every report: a corpus the
+        # sentiment model cannot read produces low weights that mean something
+        # other than manipulation, and that has to reach the interface.
+        assert set(report["domain"]) == {"rating_gap", "reference_gap", "ratio", "warning"}
+
+    def test_no_review_is_scored_with_absolute_certainty(self, client, dataset) -> None:
+        """A weight of exactly 0 or 1 claims more than any sample can support."""
+        run_id = self.start(client, dataset)
+        assert wait_for(client, run_id)["status"] == "done"
+        rows = client.get(f"/api/v1/runs/{run_id}/reviews?size=200").json()["items"]
+        assert rows
+        for row in rows:
+            assert row["w"] is None or 0.0 < row["w"] < 1.0, f"{row['review_id']} reported w={row['w']}"
 
     def test_stages_are_recorded(self, client, dataset, store) -> None:
         run_id = self.start(client, dataset)
@@ -316,6 +331,56 @@ class TestComparison:
     def test_one_run_cannot_be_compared_with_itself_alone(self, client, tmp_cfg, store, dataset) -> None:
         a = self.run_with(tmp_cfg, store, dataset, StubInstrument(tmp_cfg))
         assert client.post("/api/v1/compare", json={"run_ids": [a]}).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Progress reporting (§4): the stage bar has to actually move
+# ---------------------------------------------------------------------------
+
+
+class TestProgressReporting:
+    """A frozen bar reads as a hang, which is what SPEC_v3 §4 forbids."""
+
+    def test_a_new_sub_step_is_written_even_inside_the_rate_limit(self, tmp_cfg, store, dataset) -> None:
+        """Rate-limit fraction updates, never step transitions.
+
+        With every cache warm, embedding, surprisal and the first feature
+        family all start inside one second. When the limit applied to them the
+        run sat on a stale message at 8% for the whole of extraction, and a
+        user reasonably read that as a hang.
+        """
+        from src.runs.executor import Reporter
+
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        reporter = Reporter(store, record.run_id)
+        reporter.stage("extracting", "Reading the reviews")
+
+        # Three distinct steps in immediate succession, well inside one second.
+        reporter(0.0, "embedding review text")
+        reporter(0.0, "linguistic features")
+        reporter(1.0, "relational features")
+
+        latest = store.get(record.run_id)
+        assert latest.message == "Relational features"
+        assert latest.progress > 0.08, "the bar never left the start of extraction"
+
+    def test_repeated_fractions_of_one_step_are_rate_limited(self, tmp_cfg, store, dataset) -> None:
+        """The limit still has to do its job on fine-grained updates."""
+        from src.runs.executor import Reporter
+
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        reporter = Reporter(store, record.run_id)
+        reporter.stage("extracting", "Reading the reviews")
+
+        writes = []
+        original = store.update
+        store.update = lambda run_id, **kw: (writes.append(kw), original(run_id, **kw))[1]
+        try:
+            for i in range(50):
+                reporter(i / 50, "scoring token surprisal")
+        finally:
+            store.update = original
+        assert len(writes) == 1, f"one message, one write inside the window, got {len(writes)}"
 
 
 # ---------------------------------------------------------------------------

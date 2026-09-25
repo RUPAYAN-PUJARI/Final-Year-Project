@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import type { Catalogue, DatasetCard } from '../lib/api'
 import { useAsync } from '../lib/hooks'
@@ -19,9 +19,22 @@ import { count } from '../lib/format'
  * catalogue look shorter than it is.
  */
 
-export function DatasetPicker({ onStarted }: { onStarted: (runId: string) => void }) {
+export function DatasetPicker({
+  onStarted,
+  highlight = null,
+}: {
+  onStarted: (runId: string) => void
+  /** A corpus to open on — set when a scrape has just produced one. */
+  highlight?: string | null
+}) {
   const catalogue = useAsync(() => api.catalogue(), [])
   const [selected, setSelected] = useState<string | null>(null)
+
+  // Arriving from a finished scrape: open on the corpus it just produced,
+  // rather than making the reader hunt for it in the list.
+  useEffect(() => {
+    if (highlight) setSelected(highlight)
+  }, [highlight])
 
   if (catalogue.error) return <ErrorState error={catalogue.error} onRetry={catalogue.reload} />
   if (!catalogue.data) {
@@ -201,6 +214,9 @@ function DatasetEntry({
 
 function UploadCard({ onUploaded }: { onUploaded: () => void }) {
   const [open, setOpen] = useState(false)
+  // Defaults to the uploader's own data: that is the common case here, and it
+  // is the one that needs no third-party licence.
+  const [provenance, setProvenance] = useState('own')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -246,26 +262,61 @@ function UploadCard({ onUploaded }: { onUploaded: () => void }) {
                    className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
           </label>
           <label>
-            <span className="block label mb-1">Licence</span>
-            <input name="licence" required placeholder="e.g. CC0-1.0, or your own terms"
-                   className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
+            <span className="block label mb-1">Where it came from</span>
+            <select
+              name="provenance"
+              value={provenance}
+              onChange={(e) => setProvenance(e.target.value)}
+              className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink"
+            >
+              <option value="own">Mine — my own or synthetic data</option>
+              <option value="third-party">Someone else's data</option>
+            </select>
           </label>
-          <label>
-            <span className="block label mb-1">Where those terms come from</span>
-            <input name="licence_source" required placeholder="e.g. our data-sharing agreement"
-                   className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
-          </label>
+          {provenance === 'third-party' ? (
+            <>
+              <label>
+                <span className="block label mb-1">Licence</span>
+                <input name="licence" required placeholder="e.g. CC0-1.0"
+                       className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
+              </label>
+              <label>
+                <span className="block label mb-1">Where those terms come from</span>
+                <input name="licence_source" required placeholder="e.g. the dataset's Kaggle page"
+                       className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
+              </label>
+            </>
+          ) : (
+            <p className="sm:col-span-1 text-[11px] text-muted self-end leading-relaxed">
+              No licence needed. There are no third-party terms to verify on data you generated or
+              own, and that is recorded as the provenance.
+            </p>
+          )}
           <label>
             <span className="block label mb-1">Citation (optional)</span>
             <input name="citation" className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink" />
+          </label>
+          <label className="sm:col-span-2">
+            <span className="block label mb-1">Column mapping (only if a column is not found)</span>
+            <input
+              name="mapping"
+              placeholder="body=reviews.text, rating=reviews.rating"
+              className="w-full bg-surface border border-rule rounded-[2px] px-2 py-1 text-ink num"
+            />
+            <span className="block text-[11px] text-muted mt-1 leading-relaxed">
+              Column names are matched automatically, including nested ones like{' '}
+              <span className="num">reviews.text</span>. Use this only when a column could not be
+              found, or to override what was chosen.
+            </span>
           </label>
           <div className="sm:col-span-2 flex items-center gap-3">
             <Button type="submit" disabled={busy}>
               {busy ? 'Uploading…' : 'Upload'}
             </Button>
             <p className="text-[11px] text-muted">
-              An upload with no licence is stored but withheld from the picker, exactly like a public
-              corpus without one.
+              {provenance === 'own'
+                ? 'Synthetic and self-generated corpora are analysed like any other.'
+                : "Someone else's data without a verified licence is stored but withheld from the picker, exactly like a public corpus without one."}
             </p>
           </div>
           {message && <p className="sm:col-span-2 text-[11px] text-ink-soft">{message}</p>}
