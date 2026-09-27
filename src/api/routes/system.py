@@ -8,13 +8,17 @@ from src import __version__
 from src.api.deps import get_instrument, get_manager, get_store
 from src.api.schemas import Health, InstrumentStatus
 from src.instrument import Instrument, InstrumentMissing
+from src.runs.store import STATUSES
 
 router = APIRouter(tags=["system"])
 
 
 @router.get("/health", response_model=Health)
 def health() -> Health:
-    counts = {s: 0 for s in ("queued", "running", "done", "failed")}
+    # Every status the store can write, from its own definition: a status
+    # added there and missed here used to crash this endpoint, and with it the
+    # dashboard header that polls it.
+    counts = {s: 0 for s in STATUSES}
     for run in get_store().list():
         counts[run.status] += 1
     try:

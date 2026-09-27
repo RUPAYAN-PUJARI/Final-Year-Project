@@ -140,6 +140,9 @@ datasets:
         account id, so it is not treated as one: account-level and co-review
         evidence is unavailable.
       - >-
+        The export repeats one review under each product variant it was listed
+        on. The copies are collapsed and counted in the load report.
+      - >-
         Non-commercial terms (BY-NC-SA). Attribute Datafiniti in any report.
     options:
       kaggle: datafiniti/consumer-reviews-of-amazon-products

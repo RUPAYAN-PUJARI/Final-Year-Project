@@ -1,4 +1,4 @@
-import type { RunReport } from '../lib/api'
+import type { RunReport, TemplateReuse } from '../lib/api'
 import { DensityStrip } from '../components/DensityStrip'
 import { FamilyDetail, FamilyIndicators } from '../components/FamilyIndicators'
 import { LeastCredible } from '../components/LeastCredible'
@@ -27,6 +27,8 @@ export function Verdict({ report, onOpenReviews }: { report: RunReport; onOpenRe
 
   return (
     <div className="space-y-3.5">
+      {report.template?.warning && <TemplateWarning template={report.template} />}
+
       <Panel
         title="Credibility of this corpus"
         hint={`Every one of the ${count(v.n)} reviews, placed by its credibility weight. Density on the right is a healthy corpus; a second mass on the left is not.`}
@@ -99,7 +101,7 @@ export function Verdict({ report, onOpenReviews }: { report: RunReport; onOpenRe
               <StatTile label="Exposure E" value={fixed(v.manipulation_exposure, 4)} sub="mean(1 − w)" />
               <StatTile
                 label="Features"
-                value={`${report.plan.active.length} / 37`}
+                value={`${report.plan.active.length} / ${report.plan.total ?? 37}`}
                 sub={`${Object.keys(report.plan.skipped).length} skipped`}
               />
             </div>
@@ -180,5 +182,46 @@ export function Verdict({ report, onOpenReviews }: { report: RunReport; onOpenRe
         <p className="text-[11px] text-muted leading-relaxed">{report.caption}</p>
       </Panel>
     </div>
+  )
+}
+
+/**
+ * A corpus assembled from a small set of sentences, named before any number.
+ *
+ * It sits above the verdict because it changes how every figure below it
+ * reads: the weights rank reviews against each other, and when none of them
+ * was independently written, the highest-weighted ones are templated too. The
+ * reused sentences are shown so the claim can be checked at a glance rather
+ * than taken on trust.
+ */
+function TemplateWarning({ template }: { template: TemplateReuse }) {
+  return (
+    <section
+      className="border border-alert/45 bg-alert/5 rounded-[2px] p-3.5"
+      aria-label="This corpus looks assembled from templates"
+    >
+      <div className="flex items-baseline justify-between gap-3 flex-wrap">
+        <h2 className="text-sm text-alert font-medium">This corpus looks assembled from templates</h2>
+        <span className="num text-[11px] text-alert">
+          {count(template.distinct_sentences)} distinct sentences · {count(template.sentences)} in all
+        </span>
+      </div>
+      <p className="text-xs text-ink-soft leading-relaxed mt-1.5">{template.warning}</p>
+      {template.top.length > 0 && (
+        <div className="mt-3 pt-2.5 border-t border-alert/25">
+          <div className="label mb-1.5">Most reused sentences</div>
+          <ul className="space-y-1">
+            {template.top.map((row) => (
+              <li key={row.sentence} className="flex items-baseline gap-3 text-[11px]">
+                <span className="num text-alert w-20 shrink-0 text-right">
+                  {count(row.reviews)} reviews
+                </span>
+                <span className="text-ink-soft">“{row.sentence}”</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   )
 }

@@ -37,7 +37,7 @@ from src.config import Config
 
 #: The run vocabulary, defined once. ``src/api/schemas.py`` types its wire
 #: contract from these, so the API cannot drift from what the store writes.
-Status = Literal["queued", "running", "done", "failed"]
+Status = Literal["queued", "running", "done", "failed", "cancelled"]
 Stage = Literal["queued", "loading", "extracting", "scoring", "aggregating", "done"]
 STATUSES: tuple[str, ...] = get_args(Status)
 STAGES: tuple[str, ...] = get_args(Stage)
@@ -163,6 +163,21 @@ class RunStore:
 
     def fail(self, run_id: str, error: str) -> None:
         self.update(run_id, status="failed", message="Failed", error=error, finished_at=_now())
+
+    def cancel(self, run_id: str, message: str = "Cancelled") -> None:
+        """Ended at the user's request. Final: it is not resumed."""
+        self.update(run_id, status="cancelled", message=message, finished_at=_now())
+
+    def interrupt(self, run_id: str) -> None:
+        """Stopped by a server shutdown. Back on the queue to resume on the next start.
+
+        Stage and progress go back to the start because the run re-executes
+        from the top; the work it had finished is not repeated, because
+        embeddings and surprisal scores are saved as they are computed.
+        """
+        self.update(run_id, status="queued", stage="queued", progress=0.0,
+                    message="Interrupted by a server shutdown; resumes, keeping its saved work, "
+                            "when the server starts again")
 
     def unfinished(self) -> list[RunRecord]:
         return [r for r in self.list() if r.status in ("queued", "running")]

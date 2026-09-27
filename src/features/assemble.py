@@ -90,7 +90,7 @@ def prepare_inputs(
         if progress:
             progress(0.0, "embedding review text")
         inputs.embeddings, inputs.embedding_ids = emb.compute(
-            cfg, corpus, cache_path=embedding_cache, backend=embedding_backend
+            cfg, corpus, cache_path=embedding_cache, backend=embedding_backend, progress=progress
         )
 
     if active & PERPLEXITY_FEATURES:

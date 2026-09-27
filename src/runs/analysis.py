@@ -11,6 +11,7 @@ Reviewer ids never leave this module unpseudonymised (guardrail §12.6).
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,7 @@ import pandas as pd
 from src.aggregation.bootstrap import bootstrap_delta
 from src.aggregation.scores import aggregate
 from src.config import Config
+from src.features.relational import sentence_reuse, sentence_table, split_sentences
 
 LOW_WEIGHT = 0.5
 MAX_STRIP_TICKS = 6000
@@ -85,6 +87,112 @@ def _rating_gap(frame: pd.DataFrame) -> float | None:
     return float(((rows["rating"] - 3.0) / 2.0 - rows["s"]).abs().median())
 
 
+# ---------------------------------------------------------------------------
+# Template reuse
+# ---------------------------------------------------------------------------
+#
+# The per-review measure is defined once, in src.features.relational, where it
+# is also a model feature; this is the corpus-level reading of it.
+
+
+#: Share of multi-sentence reviews made *entirely* of sentences found in other
+#: reviews, above which the corpus is called template-assembled. Measured on
+#: the shipped corpora: 0-5% for genuine text, 100% for the synthetic
+#: storefronts, so the line sits well clear of both.
+TEMPLATE_SHARE = 0.5
+#: Fewer multi-sentence reviews than this is too little to judge a corpus by.
+TEMPLATE_MIN_REVIEWS = 30
+
+
+def template_reuse(scored: pd.DataFrame) -> dict:
+    """Whether this corpus was written or assembled.
+
+    The credibility weights rank reviews against each other. On a corpus in
+    which every review is a recombination of the same few dozen sentences
+    there is no independently written review to rank against, so the
+    most-credible reviews are templated too and the ranking among them says
+    nothing about authenticity. That is a property of the corpus, so it is
+    reported for the corpus — beside the verdict, not hidden in a table.
+    """
+    if len(scored):
+        per_review, counts = sentence_table(scored["body"])
+    else:
+        per_review, counts = pd.Series([], dtype=object), Counter()
+    total = int(sum(len(s) for s in per_review))
+    multi = per_review[per_review.apply(len) >= 2] if len(per_review) else per_review
+
+    fully = None
+    mean = None
+    if len(multi):
+        fully = float(multi.apply(lambda ss: all(counts[s] > 1 for s in ss)).mean())
+        mean = float(multi.apply(lambda ss: sum(counts[s] > 1 for s in ss) / len(ss)).mean())
+
+    warning = None
+    if fully is not None and len(multi) >= TEMPLATE_MIN_REVIEWS and fully >= TEMPLATE_SHARE:
+        warning = (
+            f"{fully:.0%} of the multi-sentence reviews here are made entirely of sentences that also "
+            f"appear in other reviews — {len(counts):,} distinct sentences across {len(scored):,} "
+            "reviews. This corpus looks assembled from templates, not written. The credibility weights "
+            "rank reviews against each other, and none here was independently written, so a high weight "
+            "on this corpus does not mark a review as genuine. Read Δ as a statement about the "
+            "template, not about honest and dishonest reviewers."
+        )
+
+    # Shown as first written, not as the lowercased key it was counted under.
+    as_written: dict[str, str] = {}
+    if counts:
+        for body in scored["body"]:
+            for written in split_sentences(body, original=True):
+                as_written.setdefault(written.casefold(), written)
+    top = [
+        {"sentence": as_written.get(sentence, sentence), "reviews": int(n)}
+        for sentence, n in counts.most_common(5)
+        if n > 1
+    ]
+    return {
+        "reviews_measured": int(len(multi)),
+        "sentences": total,
+        "distinct_sentences": int(len(counts)),
+        "distinct_share": num(len(counts) / total) if total else None,
+        "fully_reused_share": num(fully),
+        "mean_reuse": num(mean),
+        "top": top,
+        "warning": warning,
+    }
+
+
+def with_reuse(report: dict, scored: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    """Attach template reuse to a stored run, including runs that predate it.
+
+    Computed from the stored review text, so a run taken before this existed
+    gains the column and the corpus finding without being re-scored.
+    """
+    if "sentence_reuse" not in scored.columns:
+        scored = scored.assign(sentence_reuse=sentence_reuse(scored["body"]))
+    if "template" not in report:
+        report = {**report, "template": template_reuse(scored)}
+    return report, scored
+
+
+def _reference_gap(cfg: Config) -> float | None:
+    """The same gap, measured on the corpus the instrument was trained on.
+
+    Its own function so the comparison can be tested without the reference
+    corpus on disk: that file is a build artefact, gitignored, and absent from
+    a fresh checkout — which is exactly where CI runs.
+    """
+    from src import artifacts
+
+    try:
+        path = artifacts.reference_corpus(cfg)
+        if not path.exists():
+            return None
+        ref = pd.read_parquet(path, columns=["rating", "s", "is_synthetic"])
+        return _rating_gap(ref[~ref["is_synthetic"]])
+    except (OSError, KeyError, ValueError):  # an older or partial instrument
+        return None
+
+
 def domain_shift(cfg: Config, scored: pd.DataFrame) -> dict:
     """How far this corpus sits from the one the models learned on.
 
@@ -96,18 +204,8 @@ def domain_shift(cfg: Config, scored: pd.DataFrame) -> dict:
     gap against the reference corpus is what turns a silent failure into a
     stated one.
     """
-    from src import artifacts
-
     here = _rating_gap(scored)
-    reference = None
-    try:
-        path = artifacts.reference_corpus(cfg)
-        if path.exists():
-            ref = pd.read_parquet(path, columns=["rating", "s", "is_synthetic"])
-            reference = _rating_gap(ref[~ref["is_synthetic"]])
-    except (OSError, KeyError, ValueError):  # an older or partial instrument
-        reference = None
-
+    reference = _reference_gap(cfg)
     ratio = None if not here or not reference else here / reference
     warning = None
     if ratio is not None and ratio >= DOMAIN_RATIO:
@@ -413,7 +511,7 @@ def network(cfg: Config, scored: pd.DataFrame) -> dict:
 # Review table (§6.3 item 3)
 # ---------------------------------------------------------------------------
 
-SORTABLE = ("w", "s", "rating", "timestamp", "helpful_votes", "contribution")
+SORTABLE = ("w", "s", "rating", "timestamp", "helpful_votes", "contribution", "sentence_reuse")
 
 
 def review_page(
@@ -448,6 +546,7 @@ def review_page(
                 "w": num(r["w"]),
                 "p_manipulated": num(r["p_manipulated"]),
                 "contribution": num(r["contribution"]),
+                "sentence_reuse": num(r["sentence_reuse"]) if "sentence_reuse" in r else None,
                 "band": weight_band(float(r["w"])),
             }
             for _, r in part.iterrows()

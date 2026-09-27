@@ -413,3 +413,71 @@ class TestPersistence:
             time.sleep(0.05)
         manager.shutdown()
         assert store.get(record.run_id).status == "done"
+
+
+class TestCancelOverHttp:
+    """The dashboard's view of stopping a run."""
+
+    @pytest.fixture
+    def slow(self, monkeypatch):
+        from src import cancellation
+        from src.runs import executor
+
+        started = {}
+
+        def slow_execute(cfg, store, run_id, instrument=None):
+            store.start(run_id)
+            started[run_id] = True
+            for _ in range(3000):
+                cancellation.check()
+                time.sleep(0.01)
+            store.finish(run_id, {})
+
+        monkeypatch.setattr(executor, "execute", slow_execute)
+        return started
+
+    def start(self, client, dataset) -> str:
+        response = client.post("/api/v1/runs", json={"dataset_id": dataset.id, "slice_id": "all", "sample_size": "all"})
+        assert response.status_code == 202
+        return response.json()["run_id"]
+
+    def settle(self, client, run_id, status, timeout=5.0) -> dict:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            body = client.get(f"/api/v1/runs/{run_id}").json()
+            if body["status"] == status:
+                return body
+            time.sleep(0.05)
+        raise AssertionError(f"{run_id} never reached {status}: {body}")
+
+    def test_a_running_analysis_can_be_cancelled(self, client, dataset, slow) -> None:
+        run_id = self.start(client, dataset)
+        self.settle(client, run_id, "running")
+        assert client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 200
+        assert self.settle(client, run_id, "cancelled")["message"].lower().startswith("cancelled")
+
+    def test_a_waiting_run_reports_what_it_waits_for(self, client, dataset, slow) -> None:
+        first = self.start(client, dataset)
+        self.settle(client, first, "running")
+        second = self.start(client, dataset)
+        body = client.get(f"/api/v1/runs/{second}").json()
+        assert body["status"] == "queued"
+        assert body["queue"] == {"ahead": 1, "running": first}
+        client.post(f"/api/v1/runs/{first}/cancel")
+
+    def test_cancelling_a_finished_run_is_refused(self, client, dataset, store) -> None:
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        store.finish(record.run_id, {})
+        response = client.post(f"/api/v1/runs/{record.run_id}/cancel")
+        assert response.status_code == 409
+
+    def test_an_unknown_run_is_a_404(self, client) -> None:
+        assert client.post("/api/v1/runs/run-nope/cancel").status_code == 404
+
+    def test_health_survives_a_cancelled_run(self, client, dataset, store) -> None:
+        """It counted only the four original statuses and would have crashed
+        on the fifth, taking the dashboard header with it."""
+        record = store.create(dataset_id=dataset.id, slice_id="all", sample_size=None, seed=1)
+        store.cancel(record.run_id)
+        body = client.get("/api/v1/health").json()
+        assert body["runs"]["cancelled"] >= 1

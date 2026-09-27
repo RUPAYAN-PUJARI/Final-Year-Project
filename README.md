@@ -54,10 +54,49 @@ genuinely terse human reviews. Injected text is now drawn to match the host
 corpus's own length distribution, which leaves a length-only detector at
 PR-AUC 0.104 against a 0.080 base rate: no usable signal.
 
-**A weight never claims certainty.** Isotonic calibration reports the observed
-frequency of each bucket, so a pure terminal bucket lands on exactly 1.0 and
-the interface shows a review as certainly manipulated. Observing k positives
-out of k supports at most k/(k+1), and that is the bound now applied.
+**A weight never claims certainty.** Isotonic calibration reports each
+bucket's observed frequency, so a bucket that happens to be pure lands on
+exactly 0 or 1. Each bucket is smoothed with Laplace's rule of succession —
+s positives in n reviews become (s + 1) / (n + 2) — then re-pooled so it stays
+monotone, so a pure bucket of k earns (k + 1) / (k + 2), never certainty. An
+earlier version bounded each end by the unbroken run of one label instead: one
+camouflaged shill ranked 49th from the bottom of 11,000 calibration reviews cut
+the evidence from about 1,250 reviews to 49 and lifted every genuine review's
+floor 25-fold, against an observed rate a quarter of it.
+
+**The model has seen templated reviews, and says when a whole corpus is
+one.** A review stitched from four sentences of four other reviews is only
+about 0.9 similar to any one of them — ordinary for genuine reviews too — so
+whole-review similarity cannot see recombination, and the first instrument,
+never having met it, weighted the synthetic storefronts as mostly credible.
+Two relational features now count reused sentences (five words or more, so
+"Great product." is not evidence), across *distinct* texts so that one review
+listed twice is a copy rather than a template, and training includes
+`template` campaigns: each draws its own bank of 8–24 pool sentences and
+recombines them, so what is learnable is the reuse, not particular sentences.
+
+Scored on the same 11,030 held-out reference reviews, the retrained model
+catches 99.3% of template reviews against 44.0% before (83 newly caught, none
+lost), with ROC-AUC 0.979 → 0.984, PR-AUC 0.915 → 0.941 and ECE
+0.0049 → 0.0033; rings, shills and hired reviewers are unchanged within noise.
+On the storefront corpora the share distrusted went from 22–59% to 92–100%.
+The cost is small and measured: genuine false positives on the reference test
+split rose from 0.3% to 0.5%, and on Datafiniti from 3.7% to 5.2%, in both
+cases among reviews whose stars and text disagree rather than among reused
+ones. The corpus-level finding still opens the verdict when most reviews are
+assembled — genuine corpora sit at 0.0–0.1% fully reused, the templated ones at
+100% — because a corpus with no independently written review has nothing
+genuine to weigh the rest against.
+
+**A review listed under several variants counts once.** Amazon's exports repeat
+one review under every product variant it was listed on — about 30% of Fine
+Food, 28% of Datafiniti. Left in, each copy has an exact twin under another
+product, which is what a copy-pasting ring looks like, and a model that learned
+rings will distrust the corpus for how it was exported: the retrain above
+distrusted 29.5% of Datafiniti until its copies were collapsed as Fine Food's
+already were. Each is kept once and counted in the load report. Adapters carry
+a revision, so a corrected adapter re-reads its source instead of serving the
+slice it cached before the correction.
 
 ---
 
@@ -206,6 +245,28 @@ Four screens, along the top: **Datasets** to pick a corpus and start a run,
 **Scrape** to pull reviews off a live site — either by searching the
 configured storefronts for a product by name, or by reading a listing page.
 
+A card offers only the sample sizes smaller than its corpus, plus **all** with
+the real count, so a 411-review corpus is never offered a 10,000 sample.
+Uploaded and scraped corpora carry an **×** to remove them: that deletes the
+stored file, its catalogue entry and its caches, and keeps every run already
+taken on it — a run holds its own copy of what it scored. A corpus that is
+being analysed cannot be removed until the run finishes. The shipped catalogue
+has no ×; change it in `src/datasets/catalogue.yaml`.
+
+**Long runs.** A first analysis of 50,000 reviews takes about an hour on a CPU:
+every review is embedded (about 11 minutes) and scored for token surprisal
+(about 40). Both are saved as they go, so a later run of the same corpus reuses
+them. While it runs, the current step shows how far it has got and roughly how
+long is left. One analysis runs at a time; a waiting run says which one it is
+waiting behind.
+
+**Stopping.** Any queued or running analysis has a **Cancel** — on its page and
+in the Runs list — and stops within a few seconds. Stopping the server
+(Ctrl+C) interrupts the running analysis within seconds too, and the process
+exits; the run goes back on the queue and resumes on the next start from the
+work it had saved, rather than from the beginning. Cancel it if you no longer
+want it.
+
 ## A worked example, end to end
 
 Audit 2,000 reviews of Amazon Fine Food, read the verdict, explain the least
@@ -323,11 +384,20 @@ the slice caches are warm.
 ## Tests
 
 ```bash
-make test        # 421 tests, offline, under a minute
-make cov         # coverage on src/features and src/aggregation (90.3%, floor is 70%)
+make test        # the offline suite, about a minute
+make ci-check    # CI's exact checks on a clean copy: run this before pushing
+make cov         # coverage on src/features and src/aggregation (about 90%, floor is 70%)
 make lint        # pyflakes over src, tests, scripts
 make test-live   # only the tests that hit the network
 ```
+
+**Run `make ci-check` before pushing** (`python -m scripts.ci_check` without
+`make`). A suite can pass here and fail in CI, because this machine has what a
+fresh checkout never will: the gitignored `data/` and `models/`, and the optional
+`full` dependencies. Both have broken CI on this project. The check copies only
+what git would push into a temporary folder, installs the core dependencies into
+a new virtual environment, and runs the same checks the workflow runs — the
+workflow calls the same script, so the two cannot drift apart.
 
 Tests run offline by default: anything touching the network sits behind
 `@pytest.mark.live` and is deselected by `pyproject.toml`. Any test that writes
@@ -467,11 +537,11 @@ Every number below is read from `reports/tables/`. Regenerate with `python -m sr
 
 ### The instrument
 
-`inst-20260922-484ca370`, trained 2026-09-22, seed 42.
+`inst-20260927-b06f7b4f`, trained 2026-09-27, seed 42.
 
 - **Reference corpus:** Amazon Fine Food Reviews (CC0-1.0), 50,000 reviews over 8,543 products, plus 4,348 injected reviews (8.0%) whose labels are known by construction.
 - **Text branch:** Salminen et al. fake reviews corpus (CC-BY-4.0), held-out ROC-AUC 0.9845 on human-versus-machine.
-- **Features:** 34 of 37. Skipped, because the reference corpus cannot support them: `beh_verified_purchase`, `beh_category_breadth`, `tmp_hour`.
+- **Features:** 36 of 39. Skipped, because the reference corpus cannot support them: `beh_verified_purchase`, `beh_category_breadth`, `tmp_hour`.
 
 Full provenance: `reports/tables/instrument_card.md`.
 
@@ -492,12 +562,12 @@ The trained model beats every baseline by +0.0643 macro-F1.
 
 | Model | ROC-AUC | PR-AUC | F1 | ECE |
 | --- | ---: | ---: | ---: | ---: |
-| Tabular branch only | 0.9872 | 0.9402 | 0.8535 | 0.0179 |
-| Text branch only | 0.8060 | 0.6285 | 0.6316 | 0.0430 |
-| Fused, uncalibrated | 0.9848 | 0.9441 | 0.8778 | 0.0082 |
-| **Fused + isotonic** | **0.9841** | **0.9352** | **0.8972** | **0.0026** |
+| Tabular branch only | 0.9898 | 0.9496 | 0.8655 | 0.0159 |
+| Text branch only | 0.8102 | 0.6480 | 0.6462 | 0.0438 |
+| Fused, uncalibrated | 0.9848 | 0.9488 | 0.8886 | 0.0070 |
+| **Fused + isotonic** | **0.9841** | **0.9410** | **0.9019** | **0.0033** |
 
-Positive (injected) rate on the test split: 8.62%, so PR-AUC is the number to read. Weights span [0.002, 0.999], mean 0.914.
+Positive (injected) rate on the test split: 8.36%, so PR-AUC is the number to read. Weights span [0.002, 0.998], mean 0.917.
 
 Reliability diagram: `reports/figures/calibration.png`. Detail: `reports/tables/credibility_report.md`.
 
@@ -507,25 +577,25 @@ Reliability diagram: `reports/figures/calibration.png`. Detail: `reports/tables/
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0052** ± 0.0064 | +0.4859 | +0.4911 | 0.0209 |
-| 5% | **+0.0111** ± 0.0164 | +0.5028 | +0.4917 | 0.0680 |
-| 10% | **+0.0245** ± 0.0267 | +0.5173 | +0.4928 | 0.1130 |
-| 20% | **+0.0546** ± 0.0482 | +0.5482 | +0.4936 | 0.2083 |
+| 0% | **-0.0027** ± 0.0038 | +0.4859 | +0.4886 | 0.0136 |
+| 5% | **+0.0136** ± 0.0143 | +0.5032 | +0.4896 | 0.0625 |
+| 10% | **+0.0299** ± 0.0247 | +0.5202 | +0.4903 | 0.1079 |
+| 20% | **+0.0590** ± 0.0440 | +0.5522 | +0.4932 | 0.2020 |
 
-Monotonic: **True** · r = **+0.9996** · Δ at 0% injection -0.0052 (the hosts' own baseline) · recovery MAE 0.0059
+Monotonic: **True** · r = **+0.9995** · Δ at 0% injection -0.0027 (the hosts' own baseline) · recovery MAE 0.0046
 
 **Negative injection (review bombing)**
 
 | True rate | Δ | S_naive | S_trust | E |
 | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0052** ± 0.0064 | +0.4859 | +0.4911 | 0.0209 |
-| 5% | **-0.0224** ± 0.0184 | +0.4661 | +0.4885 | 0.0681 |
-| 10% | **-0.0397** ± 0.0305 | +0.4470 | +0.4867 | 0.1151 |
-| 20% | **-0.0811** ± 0.0564 | +0.4041 | +0.4852 | 0.2121 |
+| 0% | **-0.0027** ± 0.0038 | +0.4859 | +0.4886 | 0.0136 |
+| 5% | **-0.0212** ± 0.0180 | +0.4663 | +0.4875 | 0.0629 |
+| 10% | **-0.0389** ± 0.0285 | +0.4467 | +0.4857 | 0.1101 |
+| 20% | **-0.0804** ± 0.0502 | +0.4050 | +0.4855 | 0.2080 |
 
-Monotonic: **True** · r = **-0.9987** · Δ at 0% injection -0.0052 (the hosts' own baseline) · recovery MAE 0.0044
+Monotonic: **True** · r = **-0.9993** · Δ at 0% injection -0.0027 (the hosts' own baseline) · recovery MAE 0.0025
 
-**GATE PASSED: negative: monotonic=True, r=-0.9987, Δ span -0.0759; positive: monotonic=True, r=+0.9996, Δ span +0.0598**
+**GATE PASSED: negative: monotonic=True, r=-0.9993, Δ span -0.0777; positive: monotonic=True, r=+0.9995, Δ span +0.0617**
 
 Figure: `reports/figures/contamination_curve.png`.
 
@@ -533,13 +603,13 @@ Figure: `reports/figures/contamination_curve.png`.
 
 | Configuration | Features | ROC-AUC | PR-AUC | F1 | ECE | Δ span | Recovery MAE |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Full model** | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0696 | 0.0032 |
-| − linguistic | 22 | 0.9865 | 0.9484 | 0.9148 | 0.0020 | +0.0666 | 0.0058 |
-| − behavioural | 25 | 0.9787 | 0.9192 | 0.8880 | 0.0035 | +0.0691 | 0.0036 |
-| − temporal | 28 | 0.9844 | 0.9284 | 0.8810 | 0.0034 | +0.0689 | 0.0018 |
-| − relational | 27 | 0.9655 | 0.8635 | 0.8221 | 0.0025 | +0.0653 | 0.0090 |
-| Text only | 0 | 0.8057 | 0.5987 | 0.6388 | 0.0083 | +0.0673 | 0.0090 |
-| Hard filter instead of soft weighting | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0698 | 0.0017 |
+| **Full model** | 36 | 0.9841 | 0.9410 | 0.9019 | 0.0033 | +0.0672 | 0.0038 |
+| − linguistic | 24 | 0.9876 | 0.9477 | 0.9103 | 0.0035 | +0.0682 | 0.0044 |
+| − behavioural | 27 | 0.9795 | 0.9259 | 0.8886 | 0.0032 | +0.0664 | 0.0046 |
+| − temporal | 30 | 0.9824 | 0.9297 | 0.8898 | 0.0034 | +0.0661 | 0.0039 |
+| − relational | 27 | 0.9661 | 0.8721 | 0.8226 | 0.0028 | +0.0627 | 0.0109 |
+| Text only | 0 | 0.8134 | 0.6319 | 0.6658 | 0.0066 | +0.0671 | 0.0099 |
+| Hard filter instead of soft weighting | 36 | 0.9841 | 0.9410 | 0.9019 | 0.0033 | +0.0674 | 0.0033 |
 
 Detail: `reports/tables/ablation_results.md`. Figure: `reports/figures/ablation.png`.
 
@@ -549,16 +619,16 @@ Ranked on the common plan, the evidence every corpus supports. These Δ values a
 
 | Corpus | n | Δ (common plan) | Δ (own capability) | Tier | Features |
 | --- | ---: | ---: | ---: | --- | ---: |
-| Datafiniti Amazon Device Reviews | 10,000 | **-0.0046** | +0.0092 | moderate | 20 |
-| Amazon Fine Food Reviews | 10,000 | **-0.0072** | -0.0032 | high | 34 |
-| Flipkart Product Reviews | 10,000 | **-0.0103** | -0.0135 | low | 16 |
-| Women's E-Commerce Clothing Reviews | 10,000 | **-0.0150** | -0.0183 | low | 16 |
+| Datafiniti Amazon Device Reviews | 10,000 | **-0.0047** | -0.0069 | moderate | 22 |
+| Amazon Fine Food Reviews | 10,000 | **-0.0058** | -0.0029 | high | 36 |
+| Women's E-Commerce Clothing Reviews | 10,000 | **-0.0119** | -0.0150 | low | 18 |
+| Flipkart Product Reviews | 10,000 | **-0.0124** | -0.0225 | low | 18 |
 
 Comparability warnings on the own-capability column:
 
-- Datafiniti Amazon Device Reviews (run-20260922-160028-83623a) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active → partial (14 features absent, 0 extra).
-- Women's E-Commerce Clothing Reviews (run-20260922-160115-5e09e6) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
-- Flipkart Product Reviews (run-20260922-160231-697374) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+- Datafiniti Amazon Device Reviews (run-20260927-073007-9ba090) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: relational active → partial (14 features absent, 0 extra).
+- Women's E-Commerce Clothing Reviews (run-20260927-073047-d40547) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
+- Flipkart Product Reviews (run-20260927-073202-d5f691) is not comparable with the reference Amazon Fine Food Reviews: Different evidence: behavioural partial → unavailable; relational active → partial (18 features absent, 0 extra).
 
 Detail: `reports/tables/cross_dataset_audit.md`. Figure: `reports/figures/delta_by_dataset.png`.
 

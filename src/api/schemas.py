@@ -61,6 +61,8 @@ class DatasetCard(BaseModel):
     availability: str
     #: Set when the entry is withheld from the picker, e.g. an upload with no licence.
     withheld_reason: str | None = None
+    #: Uploads and scrapes can be removed; the shipped catalogue cannot.
+    removable: bool = False
 
 
 class WithheldDataset(BaseModel):
@@ -97,6 +99,13 @@ class RunRequest(BaseModel):
         return value
 
 
+class QueuePosition(BaseModel):
+    """Where a waiting run stands: one analysis runs at a time."""
+
+    ahead: int
+    running: str | None
+
+
 class RunStatus(BaseModel):
     run_id: str
     dataset_id: str
@@ -112,6 +121,8 @@ class RunStatus(BaseModel):
     created_at: str
     started_at: str | None
     finished_at: str | None
+    #: Set while the run waits, so "0%" reads as queued rather than stuck.
+    queue: QueuePosition | None = None
     summary: dict[str, Any] | None
 
 

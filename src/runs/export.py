@@ -16,6 +16,10 @@ import pandas as pd
 from src.runs import analysis
 
 
+#: Runs taken before plans recorded their total all had 37 features to draw on.
+LEGACY_FEATURE_TOTAL = 37
+
+
 def provenance(report: dict) -> list[tuple[str, str]]:
     run, ds, load, plan = report["run"], report["dataset"], report["load"], report["plan"]
     size = load["sample_size_requested"]
@@ -27,8 +31,23 @@ def provenance(report: dict) -> list[tuple[str, str]]:
         ("Sample", f"{load['sample_size']:,} reviews ({'full slice' if size is None else f'requested {size:,}'}), "
                    f"seed {run['seed']}"),
         ("Instrument", report["instrument"]["id"]),
-        ("Feature plan", f"{plan['id']}: {len(plan['active'])} of 37 features, tier {plan['tier']['level']}"),
+        ("Feature plan", f"{plan['id']}: {len(plan['active'])} of {plan.get('total', LEGACY_FEATURE_TOTAL)} "
+                         f"features, tier {plan['tier']['level']}"),
     ]
+
+
+def warnings(report: dict) -> list[str]:
+    """Every caveat the dashboard shows beside the verdict.
+
+    An export travels without the dashboard, so a warning that lived only on
+    screen would be lost exactly when the result is passed on.
+    """
+    found = []
+    for key in ("domain", "template"):
+        text = (report.get(key) or {}).get("warning")
+        if text:
+            found.append(text)
+    return found
 
 
 def to_csv(report: dict, scored: pd.DataFrame) -> str:
@@ -41,6 +60,7 @@ def to_csv(report: dict, scored: pd.DataFrame) -> str:
         f"# {report['caption']}",
         "# Reviewer ids are pseudonymised.",
     ]
+    lines += [f"# WARNING: {text}" for text in warnings(report)]
     table = pd.DataFrame(
         {
             "review_id": scored["review_id"],
@@ -52,6 +72,11 @@ def to_csv(report: dict, scored: pd.DataFrame) -> str:
             "p_manipulated": scored["p_manipulated"].round(4),
             "contribution_to_delta": analysis.contributions(scored).round(6),
             "band": scored["w"].map(analysis.weight_band),
+            "sentence_reuse": (
+                scored["sentence_reuse"].round(4)
+                if "sentence_reuse" in scored
+                else analysis.sentence_reuse(scored["body"]).round(4)
+            ),
         }
     )
     buffer = io.StringIO()
@@ -68,7 +93,7 @@ def to_pdf(report: dict) -> bytes:
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
 
-    from src.plotting import INK, MUTED, SIGNAL, style
+    from src.plotting import ALERT, INK, MUTED, SIGNAL, style
 
     verdict, plan, drivers = report["verdict"], report["plan"], report["drivers"]
     buffer = io.BytesIO()
@@ -91,6 +116,11 @@ def to_pdf(report: dict) -> bytes:
             fig.text(0.07, y, label, fontsize=10, color=MUTED)
             fig.text(0.34, y, "\n".join(textwrap.wrap(value, 70)), fontsize=10, color=INK, family="monospace", va="top")
             y -= 0.03 if len(value) < 70 else 0.045
+
+        for text in warnings(report):
+            wrapped = textwrap.wrap(f"Warning: {text}", 100)
+            fig.text(0.07, y, "\n".join(wrapped), fontsize=8, color=ALERT, va="top")
+            y -= 0.014 * len(wrapped) + 0.012
 
         ax = fig.add_axes([0.07, y - 0.09, 0.86, 0.06])
         w = np.asarray(report["strip"], dtype="float64")

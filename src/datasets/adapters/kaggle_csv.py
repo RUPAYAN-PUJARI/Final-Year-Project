@@ -220,6 +220,15 @@ class DatafinitiAmazon(KaggleCSVAdapter):
     one, so rows are deduplicated across files on (product, date, rating,
     text), and the count is recorded.
 
+    Like Amazon Fine Food, the export also repeats one review under every
+    product variant it was listed on — 28% of rows. Left in, each copy has an
+    exact twin under another product, which is what a copy-pasting ring looks
+    like; a retrain that learned exact twins from rings distrusted 29.5% of this
+    corpus for it. The same name, date, rating and text under different product
+    ids is one review, kept once under the lowest product id and counted. The
+    name is used only to tell listing copies from different people who happen
+    to write the same words, never as a reviewer id.
+
     ``reviews.username`` is a display name ("Mike" posts 138 times, "ByAmazon
     Customer" 889), not an account id. Treating it as a reviewer id would merge
     thousands of strangers into a few prolific accounts, so the corpus is
@@ -234,6 +243,10 @@ class DatafinitiAmazon(KaggleCSVAdapter):
         "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products_May19.csv",
     )
     KEY = ["id", "reviews.date", "reviews.rating", "reviews.text"]
+    #: One review listed under several product variants.
+    VARIANT_KEY = ["reviews.username", "reviews.date", "reviews.rating", "reviews.text"]
+    #: 2: variant copies are collapsed.
+    REVISION = 2
 
     def iter_raw(self, slice_id: str) -> Iterator[pd.DataFrame]:
         frames = [self.read_csv(m, dtype=str).assign(_member=m) for m in self.MEMBERS]
@@ -244,7 +257,18 @@ class DatafinitiAmazon(KaggleCSVAdapter):
             f"{int(repeats.sum()):,} rows repeated a review already present in another of the "
             "dataset's three overlapping export files, and were kept once."
         )
-        yield from self.chunks(raw[~repeats].reset_index(drop=True))
+        raw = raw[~repeats].sort_values(self.VARIANT_KEY + ["id"], kind="stable", na_position="last")
+        # Only rows that carry all four fields can be told apart as a listing
+        # copy; a row missing its name or date is kept rather than guessed at.
+        complete = raw[self.VARIANT_KEY].notna().all(axis=1)
+        variants = complete & raw.duplicated(subset=self.VARIANT_KEY, keep="first")
+        self.source_drops["same review listed under several product variants"] = int(variants.sum())
+        self.source_notes.append(
+            f"{int(variants.sum()):,} rows were one review repeated across product variants (same "
+            "name, date, rating and text under different product ids). Each is kept once, under the "
+            "lowest product id. Left in, they read as coordinated cross-product copying."
+        )
+        yield from self.chunks(raw[~variants].sort_index(kind="stable").reset_index(drop=True))
 
     def to_contract(self, raw: pd.DataFrame) -> pd.DataFrame:
         key = raw[self.KEY].fillna("").agg("|".join, axis=1)

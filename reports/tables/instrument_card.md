@@ -1,13 +1,13 @@
 # Instrument card
 
-Instrument **`inst-20260922-484ca370`**, trained 2026-09-22T15:36:56+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
+Instrument **`inst-20260927-b06f7b4f`**, trained 2026-09-27T06:55:42+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
 
 ## Reference corpus
 
 - **Amazon Fine Food Reviews** (`amazon_fine_food/all`), licence CC0-1.0.
   J. McAuley and J. Leskovec. From Amateurs to Connoisseurs: Modeling the Evolution of User Expertise through Online Reviews. WWW, 2013.
 - Sample: 50,000 reviews, 8,543 products, 43,503 reviewers, drawn by product with the configured seed. These products are excluded from every audit of this dataset.
-- Injected: 4,348 reviews (8.0% of the training corpus): ring 2,174, shill 1,087, hired 1,087. Texts reused with rewording once the pool ran dry: 450.
+- Injected: 4,348 reviews (8.0% of the training corpus): ring 1,741, shill 869, hired 869, template 869. Texts reused with rewording once the pool ran dry: 233.
 - Split reviewer-disjoint 60/20/20; shared reviewers across splits: 0.
 
 ## Text branch
@@ -23,7 +23,7 @@ Instrument **`inst-20260922-484ca370`**, trained 2026-09-22T15:36:56+00:00, seed
 
 ## Features
 
-- 34 of 37 features. Embeddings: `sentence-transformers/all-MiniLM-L6-v2`. Perplexity: `distilgpt2`.
+- 36 of 39 features. Embeddings: `sentence-transformers/all-MiniLM-L6-v2`. Perplexity: `distilgpt2`.
 - Skipped because the reference corpus lacks their input, so no plan can include them:
   - `beh_verified_purchase`: the corpus has no verified-purchase flag
   - `beh_category_breadth`: the corpus has no product categories

@@ -44,6 +44,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       detail,
     )
   }
+  // 204 No Content (a delete) has no body to parse; reading one would throw.
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -109,6 +111,8 @@ export interface DatasetCard {
   slices: SliceInfo[]
   availability: string
   withheld_reason: string | null
+  /** Uploads and scrapes can be removed; the shipped catalogue cannot. */
+  removable: boolean
 }
 
 export interface Catalogue {
@@ -134,6 +138,8 @@ export interface RunSummary {
   tier: Tier
   plan_id: string
   active: string[]
+  /** Features that existed when the run was taken; absent on older runs (37). */
+  features_total?: number
   families: Record<string, FamilyStatus>
   instrument_id: string
 }
@@ -235,7 +241,7 @@ export interface RunStatus {
   sample_size: number | null
   families: string[] | null
   seed: number
-  status: 'queued' | 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   stage: string
   progress: number
   message: string | null
@@ -244,6 +250,8 @@ export interface RunStatus {
   started_at: string | null
   finished_at: string | null
   summary: RunSummary | null
+  /** While waiting: runs ahead of this one, and the one running now. */
+  queue?: { ahead: number; running: string | null } | null
 }
 
 export interface Verdict {
@@ -271,6 +279,8 @@ export interface PlanPayload {
   skipped: Record<string, string>
   families: Record<string, { status: FamilyStatus; active: string[]; skipped: string[] }>
   tier: Tier
+  /** Features that existed when the plan was made; absent on older runs (37). */
+  total?: number
 }
 
 export interface TimelinePoint {
@@ -369,6 +379,7 @@ export interface RunReport {
     ratio: number | null
     warning: string | null
   }
+  template?: TemplateReuse
   drivers: {
     delta: number
     reviews: { review_id: string; product_id: string; contribution: number; w: number; s: number; rating: number }[]
@@ -378,6 +389,17 @@ export interface RunReport {
   network: NetworkPayload | Unavailable
   features: { imputed: { feature: string; fill_value: number; rows_imputed: number }[]; timings: unknown[] }
   caption: string
+}
+
+export interface TemplateReuse {
+  reviews_measured: number
+  sentences: number
+  distinct_sentences: number
+  distinct_share: number | null
+  fully_reused_share: number | null
+  mean_reuse: number | null
+  top: { sentence: string; reviews: number }[]
+  warning: string | null
 }
 
 export interface ReviewItem {
@@ -394,6 +416,8 @@ export interface ReviewItem {
   w: number | null
   p_manipulated: number | null
   contribution: number | null
+  /** Share of this review's sentences that also appear in another review. */
+  sentence_reuse: number | null
   band: string
 }
 
@@ -494,6 +518,9 @@ export const api = {
   scrapeJob: (jobId: string) => request<ScrapeJob>(`/scrape/${jobId}`),
   scrapeHistory: () => request<ScrapeJob[]>('/scrape'),
 
+  cancelRun: (runId: string) => post<RunStatus>(`/runs/${encodeURIComponent(runId)}/cancel`, {}),
+  removeDataset: (datasetId: string) =>
+    request<void>(`/datasets/${encodeURIComponent(datasetId)}`, { method: 'DELETE' }),
   upload: (form: FormData) =>
     request<DatasetCard>('/datasets/upload', { method: 'POST', body: form }),
 

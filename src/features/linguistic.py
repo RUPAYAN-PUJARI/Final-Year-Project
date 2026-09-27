@@ -19,6 +19,7 @@ import re
 import numpy as np
 import pandas as pd
 
+from src import cancellation
 from src.compat import HAS_SPACY
 from src.config import Config
 from src.features.base import FeatureExtractor, FeatureInputMissing, safe_divide
@@ -157,6 +158,9 @@ class LinguisticExtractor(FeatureExtractor):
                 sup = np.zeros(len(texts))
                 concrete = np.zeros(len(texts))
                 for i, doc in enumerate(nlp.pipe(texts, batch_size=256)):
+                    if i % 256 == 0:
+                        # Tagging 50,000 reviews takes minutes; stay stoppable.
+                        cancellation.check()
                     s = c = 0
                     for tok in doc:
                         if tok.tag_ in ("JJS", "RBS"):

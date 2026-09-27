@@ -8,6 +8,7 @@ Everything sits under ``/api/v1``. Interactive docs at ``/docs``.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -21,6 +22,8 @@ from src.logging_conf import get_logger, setup_logging
 log = get_logger(__name__)
 
 API_PREFIX = "/api/v1"
+#: Seconds a shutdown waits for the running analysis to reach a checkpoint.
+SHUTDOWN_GRACE = 30.0
 
 DESCRIPTION = """
 A corpus auditing instrument for public e-commerce review datasets.
@@ -51,7 +54,11 @@ async def lifespan(app: FastAPI):
     # running by the previous process goes back on the queue (SPEC_v3 §7, V4).
     manager.resume()
     yield
-    manager.shutdown()
+    # Interrupt the running analysis and wait (briefly) for it to stop, so the
+    # process actually exits and the run is left queued to resume. Without
+    # this the web server stopped and the analysis carried on invisibly.
+    if not await asyncio.to_thread(manager.shutdown, SHUTDOWN_GRACE):
+        log.warning("the running analysis did not stop within %ss; it will be resumed next start", SHUTDOWN_GRACE)
 
 
 app = FastAPI(
@@ -69,7 +76,7 @@ app.add_middleware(
     allow_origins=_cfg.api.cors_origins,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

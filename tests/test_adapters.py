@@ -189,6 +189,74 @@ class TestDatafiniti:
         assert (frame["timestamp"] == frame["timestamp"].dt.normalize()).all()
 
 
+    def test_one_review_listed_under_several_variants_is_kept_once(self, tmp_cfg) -> None:
+        """The quirk AmazonFineFood already handles, left unhandled here.
+
+        The export repeats a review under every variant it was listed on: 28%
+        of rows. Left in, each copy has an exact twin, and a model that has
+        learned exact twins from rings reads the corpus as coordinated — a
+        retrain did exactly that, distrusting 29.5% of it. Same reviewer name,
+        date, rating and text under different product ids is one review.
+        """
+        variant = DATAFINITI_A + (
+            "P9,Kindle Blue,B09,Amazon,,,Amazon,2017-01-13T00:00:00.000Z,,,,True,,0,5,,"
+            "This kindle is light and the screen is easy on the eyes,Great,,,Mike\n"
+        )
+        write_archive(tmp_cfg, "datafiniti/consumer-reviews-of-amazon-products", {
+            "1429_1.csv": variant,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products.csv": DATAFINITI_B,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products_May19.csv": DATAFINITI_C,
+        })
+        frame, mat = materialised(tmp_cfg, "datafiniti_amazon_devices")
+        assert frame["body"].str.startswith("This kindle is light").sum() == 1
+        assert mat.meta["drop_reasons"]["same review listed under several product variants"] == 1
+
+    def test_the_same_words_from_different_people_are_not_collapsed(self, tmp_cfg) -> None:
+        """Only a listing copy goes: another name, or another day, is another review."""
+        other = DATAFINITI_A + (
+            "P9,Kindle Blue,B09,Amazon,,,Amazon,2017-01-13T00:00:00.000Z,,,,True,,0,5,,"
+            "This kindle is light and the screen is easy on the eyes,Great,,,Priya\n"
+        )
+        write_archive(tmp_cfg, "datafiniti/consumer-reviews-of-amazon-products", {
+            "1429_1.csv": other,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products.csv": DATAFINITI_B,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products_May19.csv": DATAFINITI_C,
+        })
+        frame, _ = materialised(tmp_cfg, "datafiniti_amazon_devices")
+        assert frame["body"].str.startswith("This kindle is light").sum() == 2
+
+
+class TestCacheRevision:
+    """A cached slice written by an older version of its adapter is stale.
+
+    The cache used to be keyed by dataset and slice alone, so a corrected
+    adapter kept serving the uncorrected data it had cached before.
+    """
+
+    def test_a_revised_adapter_does_not_read_an_older_cache(self, tmp_cfg, monkeypatch) -> None:
+        from src.datasets import cache
+        from src.datasets.adapters.kaggle_csv import DatafinitiAmazon
+
+        write_archive(tmp_cfg, "datafiniti/consumer-reviews-of-amazon-products", {
+            "1429_1.csv": DATAFINITI_A,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products.csv": DATAFINITI_B,
+            "Datafiniti_Amazon_Consumer_Reviews_of_Amazon_Products_May19.csv": DATAFINITI_C,
+        })
+        materialised(tmp_cfg, "datafiniti_amazon_devices")
+        adapter = registry_for(tmp_cfg).adapter("datafiniti_amazon_devices")
+        assert cache.cached(tmp_cfg, "datafiniti_amazon_devices", "all", adapter=adapter) is not None
+
+        monkeypatch.setattr(DatafinitiAmazon, "REVISION", DatafinitiAmazon.REVISION + 1)
+        adapter = registry_for(tmp_cfg).adapter("datafiniti_amazon_devices")
+        assert cache.cached(tmp_cfg, "datafiniti_amazon_devices", "all", adapter=adapter) is None
+
+    def test_a_cache_from_before_revisions_counts_as_revision_one(self, tmp_cfg) -> None:
+        """So adapters that never changed keep their caches."""
+        from src.datasets.base import DatasetAdapter
+
+        assert DatasetAdapter.REVISION == 1
+
+
 class TestUnavailable:
     def test_missing_archive_explains_how_to_get_it(self, tmp_cfg, monkeypatch) -> None:
         import requests

@@ -48,7 +48,9 @@ def _finished(store: RunStore, run_id: str) -> RunRecord:
 def _load(directory: str, stamp: float) -> tuple[dict, pd.DataFrame]:
     path = Path(directory)
     report = json.loads((path / "report.json").read_text(encoding="utf-8"))
-    return report, pd.read_parquet(path / "scored.parquet")
+    # Runs taken before template reuse existed gain it here, from their own
+    # stored text, without being re-scored. Cached with the load, so once.
+    return analysis.with_reuse(report, pd.read_parquet(path / "scored.parquet"))
 
 
 def load_run(cfg: Config, run_id: str) -> tuple[dict, pd.DataFrame]:
@@ -81,17 +83,41 @@ def create_run(
         dataset_id=body.dataset_id, slice_id=body.slice_id, sample_size=size, seed=cfg.seed, families=body.families
     )
     get_manager().submit(record.run_id)
-    return record.as_dict()
+    return _with_queue(store.get(record.run_id))
+
+
+def _with_queue(record: RunRecord) -> dict:
+    """A run's status, plus what it is waiting behind if it is waiting."""
+    payload = record.as_dict()
+    if record.status == "queued":
+        payload["queue"] = get_manager().queue_position(record.run_id)
+    return payload
 
 
 @router.get("", response_model=list[RunStatus])
 def list_runs(store: RunStore = Depends(get_store)) -> list[dict]:
-    return [r.as_dict() for r in store.list()]
+    return [_with_queue(r) for r in store.list()]
 
 
 @router.get("/{run_id}", response_model=RunStatus)
 def get_run(run_id: str, store: RunStore = Depends(get_store)) -> dict:
-    return _record(store, run_id).as_dict()
+    return _with_queue(_record(store, run_id))
+
+
+@router.post("/{run_id}/cancel", response_model=RunStatus)
+def cancel_run(run_id: str, store: RunStore = Depends(get_store)) -> dict:
+    """Stop a queued or running analysis.
+
+    A waiting run is cancelled at once. A running one stops at its next
+    checkpoint, within seconds; until then it reads "Cancelling…". Work it had
+    finished (embeddings, surprisal scores) stays cached for the next run.
+    """
+    _record(store, run_id)
+    try:
+        record = get_manager().cancel(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return _with_queue(record)
 
 
 @router.get("/{run_id}/report")

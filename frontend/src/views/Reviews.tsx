@@ -12,15 +12,16 @@ import {
   Skeleton,
   WeightBadge,
 } from '../components/primitives'
-import { fixed, shortDate, signed } from '../lib/format'
+import { fixed, percent, shortDate, signed } from '../lib/format'
 
-type SortKey = 'timestamp' | 'w' | 'rating' | 's' | 'contribution'
+type SortKey = 'timestamp' | 'w' | 'rating' | 's' | 'contribution' | 'sentence_reuse'
 
 const COLUMNS: { key: SortKey; label: string; align: 'left' | 'right'; width?: string }[] = [
   { key: 'timestamp', label: 'Date', align: 'left', width: 'w-24' },
   { key: 'rating', label: 'Rating', align: 'right', width: 'w-16' },
   { key: 's', label: 'Sentiment', align: 'right', width: 'w-20' },
   { key: 'contribution', label: 'Share of Δ', align: 'right', width: 'w-24' },
+  { key: 'sentence_reuse', label: 'Reused', align: 'right', width: 'w-20' },
   { key: 'w', label: 'Credibility', align: 'right', width: 'w-24' },
 ]
 
@@ -29,7 +30,15 @@ const COLUMNS: { key: SortKey; label: string; align: 'left' | 'right'; width?: s
  * expandable explanation. Every down-weighting arrives with its reason
  * attached; a score with no account of itself is an oracle, not an audit.
  */
-export function Reviews({ runId }: { runId: string }) {
+export function Reviews({
+  runId,
+  templateWarning = null,
+}: {
+  runId: string
+  /** Set when the corpus is template-assembled; repeated here because a deep
+   *  link can land on this tab without passing the verdict. */
+  templateWarning?: string | null
+}) {
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState<SortKey>('w')
   const [descending, setDescending] = useState(false)
@@ -71,6 +80,13 @@ export function Reviews({ runId }: { runId: string }) {
       }
       bodyClassName="!px-0 !pb-0"
     >
+      {templateWarning && (
+        <p className="mx-4 mb-3 border border-alert/45 bg-alert/5 rounded-[2px] p-2.5 text-[11px] text-alert leading-relaxed">
+          This corpus looks assembled from templates — the Reused column shows how much of each review
+          appears word for word in others. A high credibility weight here does not mark a review as
+          genuine; see the verdict for the full finding.
+        </p>
+      )}
       {loading && !data ? (
         <div className="px-4 pb-4">
           <LoadingPanel label="Loading reviews" rows={8} />
@@ -201,13 +217,25 @@ function ReviewRow({
         <td className="num px-3 py-2.5 align-top text-right text-muted" title="This review's exact share of Δ">
           {signed(review.contribution, 5)}
         </td>
+        <td
+          className={`num px-3 py-2.5 align-top text-right ${
+            (review.sentence_reuse ?? 0) >= 1 ? 'text-alert' : 'text-muted'
+          }`}
+          title={
+            review.sentence_reuse === null
+              ? 'No sentence long enough to compare'
+              : 'Share of this review’s sentences that also appear in another review'
+          }
+        >
+          {review.sentence_reuse === null ? '—' : percent(review.sentence_reuse, 0)}
+        </td>
         <td className="px-3 py-2.5 align-top text-right">
           <WeightBadge band={review.band} weight={review.w} />
         </td>
       </tr>
       {expanded && (
         <tr className="border-b border-rule-soft bg-raised">
-          <td colSpan={6} className="px-4 py-3">
+          <td colSpan={7} className="px-4 py-3">
             <ExplanationPanel runId={runId} reviewId={review.review_id} review={review} />
           </td>
         </tr>

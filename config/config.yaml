@@ -39,9 +39,15 @@ instrument:
 
 injection:
   # Campaign mix (src/data/injection.py). Shares are of the injected reviews.
-  ring_share: 0.50
-  shill_share: 0.25
-  hired_share: 0.25
+  ring_share: 0.40
+  shill_share: 0.20
+  hired_share: 0.20
+  # Reviews stitched from a small bank of stock sentences, as the synthetic
+  # storefronts are written. Added once the model was found scoring a fully
+  # templated corpus as mostly credible: it had never seen one in training.
+  template_share: 0.20
+  template_bank: [8, 24]
+  template_size: [15, 60]
   ring_size: [5, 20]
   ring_reviews_per_member: [2, 5]
   ring_targets: [3, 5]
@@ -80,11 +86,15 @@ features:
   # ling_perplexity and ling_burstiness from every feature plan (they are then
   # skipped and reported, never imputed).
   use_perplexity: true
-  perplexity_batch_size: 16
+  # Measured on this 12-core CPU: 22 texts/s at 8, 20 at 16, 16 at 32.
+  perplexity_batch_size: 8
   # The first 128 tokens. Mean surprisal over them correlates at 0.987 with
   # surprisal over 256 tokens on Fine Food reviews, for 1.5x the speed.
   perplexity_max_tokens: 128
-  embedding_batch_size: 256
+  # Small batches on a CPU: every review is padded to the longest in its batch,
+  # so large ones waste most of their work. Measured: 73 reviews/s at 32, 35 at
+  # 256 — a 50,000-review corpus embeds in about 11 minutes instead of 27.
+  embedding_batch_size: 32
 
 credibility:
   lgbm:

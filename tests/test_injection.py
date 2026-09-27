@@ -15,6 +15,7 @@ is injected follows the corpus it is injected into.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from src.data import injection
@@ -182,3 +183,124 @@ class TestPolarityIsWhatTheTextSays:
         pool = injection.TextPool(machine=frame, human=frame.copy(), rng=np.random.default_rng(0))
         drawn = pool.draw("machine", "negative", 3)
         assert "this is wonderful, i love it, excellent quality" not in drawn
+
+
+# ---------------------------------------------------------------------------
+# Template campaigns
+# ---------------------------------------------------------------------------
+
+def _sentence_pool(seed: int = 11) -> injection.TextPool:
+    """A pool of multi-sentence texts, each sentence distinct, both polarities."""
+    rng = np.random.default_rng(seed)
+    good = ["works really well for daily use", "arrived quickly and well packed", "the battery lasts all week",
+            "setup took under five minutes", "feels solid and well made", "my family uses it every day"]
+    bad = ["stopped working after two weeks", "the battery drains far too fast", "support never answered my emails",
+           "the casing cracked on day three", "it overheats during normal use", "the manual is useless and vague"]
+    texts, ratings, polarity = [], [], []
+    for i in range(400):
+        positive = i % 2 == 0
+        phrases = good if positive else bad
+        picks = rng.choice(len(phrases), size=4, replace=False)
+        texts.append(" ".join(f"Item {i} note {j}: {phrases[k]} honestly." for j, k in enumerate(picks)))
+        ratings.append(5.0 if positive else 1.0)
+        polarity.append(0.8 if positive else -0.8)
+    frame = pd.DataFrame({"text": texts, "rating": ratings, "polarity": polarity})
+    return injection.TextPool(machine=frame, human=frame.copy(), rng=np.random.default_rng(seed))
+
+
+def _sentence_host(n: int = 400) -> pd.DataFrame:
+    host = _host(n)
+    host["body"] = [f"Host review {i} says something of its own here. It is sentence two for host {i}." for i in range(n)]
+    return host
+
+
+class TestTemplateCampaigns:
+    """Reviews assembled from a small bank of stock sentences, as the synthetic
+    storefronts are. Without these in training the model has never seen the
+    pattern, and it scored a fully templated corpus as mostly credible."""
+
+    def inject(self, tmp_cfg, n: int = 300, **kw) -> pd.DataFrame:
+        pool = _sentence_pool()
+        host = kw.pop("host", _sentence_host())
+        pool.match_lengths(host["body"].str.split().str.len())
+        return injection.inject(host, kw.pop("caps", CAPS), n=n, pool=pool, cfg=tmp_cfg.injection,
+                                seed=5, kinds=("template",), **kw)
+
+    def test_template_reviews_are_recombinations_of_a_bank(self, tmp_cfg) -> None:
+        from src.features.relational import sentence_reuse
+
+        out = self.inject(tmp_cfg)
+        assert (out["_campaign"] == "template").all()
+        reuse = sentence_reuse(out["body"])
+        assert reuse.mean() > 0.9, f"template reviews barely reuse sentences ({reuse.mean():.2f})"
+
+    def test_each_campaign_writes_from_its_own_bank(self, tmp_cfg) -> None:
+        """Otherwise every template review in training shares one bank, and the
+        model learns those sentences instead of the reuse pattern."""
+        from src.features.relational import split_sentences
+
+        out = self.inject(tmp_cfg, n=400)
+        accounts = out["reviewer_id"].str.extract(r"template(\d+)-")[0]
+        banks = {
+            campaign: {s for body in group["body"] for s in split_sentences(body)}
+            for campaign, group in out.groupby(accounts)
+        }
+        assert len(banks) >= 2, "expected several campaigns"
+        first, *rest = banks.values()
+        assert all(first != other for other in rest)
+
+    def test_no_host_sentence_is_planted(self, tmp_cfg) -> None:
+        """Copying the host would put a twin beside real reviews, and the model
+        would learn "has a twin" instead of anything about templates."""
+        from src.features.relational import split_sentences
+
+        host = _sentence_host()
+        host_sentences = {s for body in host["body"] for s in split_sentences(body)}
+        out = self.inject(tmp_cfg, host=host)
+        planted = {s for body in out["body"] for s in split_sentences(body)}
+        assert not planted & host_sentences
+
+    def test_lengths_follow_the_host(self, tmp_cfg) -> None:
+        """The length lesson applies here too: a template review must not be
+        recognisable by how long it is."""
+        host = _host(400, words=40)
+        host["body"] = [" ".join(f"Host line {i}." for i in range(int(max(2, n / 3))))
+                        for n in host["body"].str.split().str.len()]
+        out = self.inject(tmp_cfg, host=host, n=300)
+        injected = np.median(_words(out["body"]))
+        target = np.median(_words(host["body"]))
+        assert abs(injected - target) / target < 0.5, (injected, target)
+
+    def test_polarity_follows_the_campaign(self, tmp_cfg) -> None:
+        out = self.inject(tmp_cfg, polarity="negative")
+        assert out["body"].str.contains("stopped|drains|never|cracked|overheats|useless").mean() > 0.9
+        assert (out["rating"] <= 2).all()
+
+    def test_a_text_only_host_still_gets_template_campaigns(self, tmp_cfg) -> None:
+        """Their signal is in the text, so they need no accounts — and text-only
+        corpora are exactly where the graph cannot help."""
+        caps = DatasetCapabilities(
+            has_reviewer_id=False, has_timestamp=False, has_verified_flag=False, has_weak_labels=False,
+            has_product_id=True, rating_scale="1-5", approx_size=400,
+        )
+        host = _sentence_host().drop(columns=["reviewer_id", "timestamp"])
+        pool = _sentence_pool()
+        out = injection.inject(host, caps, n=200, pool=pool, cfg=tmp_cfg.injection, seed=5)
+        assert set(out["_campaign"]) <= {"shill", "template"}
+        assert (out["_campaign"] == "template").any()
+
+    def test_template_rows_are_labelled_like_every_injection(self, tmp_cfg) -> None:
+        out = self.inject(tmp_cfg)
+        assert out["is_synthetic"].all()
+        assert (out["label_weak"] == 1).all()
+        assert (out["source"] == "injection").all()
+
+    def test_the_default_mix_includes_templates(self, tmp_cfg) -> None:
+        pool = _sentence_pool()
+        host = _sentence_host()
+        pool.match_lengths(host["body"].str.split().str.len())
+        out = injection.inject(host, CAPS, n=400, pool=pool, cfg=tmp_cfg.injection, seed=5)
+        share = (out["_campaign"] == "template").mean()
+        assert share == pytest.approx(tmp_cfg.injection.template_share / (
+            tmp_cfg.injection.ring_share + tmp_cfg.injection.shill_share
+            + tmp_cfg.injection.hired_share + tmp_cfg.injection.template_share), abs=0.08)

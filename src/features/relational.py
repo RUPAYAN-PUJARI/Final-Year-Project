@@ -26,6 +26,9 @@ O(n²) and will not finish:
 
 from __future__ import annotations
 
+import re
+from collections import Counter
+
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
@@ -40,6 +43,8 @@ log = get_logger(__name__)
 FEATURES = [
     "rel_max_cosine",
     "rel_dup_cluster_size",
+    "rel_sentence_reuse",
+    "rel_sentence_spread",
     "rel_coreview_group_size",
     "rel_reviewer_jaccard_max",
     "rel_reviewer_degree",
@@ -112,6 +117,105 @@ def duplicate_clusters(sims: np.ndarray, idx: np.ndarray, threshold: float) -> n
 
 
 # ---------------------------------------------------------------------------
+# Sentence reuse
+# ---------------------------------------------------------------------------
+#
+# Near-duplicate detection compares whole reviews, so it catches a copy but not
+# a recombination: a review assembled from four sentences of four other reviews
+# is only about 0.9 similar to any one of them, which genuine reviews reach too.
+# Template generators write exactly that way. Counting reused sentences sees it
+# directly, and needs nothing but the text, so it serves text-only corpora that
+# have no graph to lean on.
+#
+# The same functions back the run-level template diagnostic in
+# `src.runs.analysis`, so the feature the model learns from and the warning the
+# verdict shows cannot disagree about what "reused" means.
+
+#: A sentence of fewer words is a stock phrase ("Love it!", "Great product.",
+#: "Would buy again.") that genuine reviewers repeat constantly; its reuse says
+#: nothing. Words, not characters: "Great product." is fourteen characters.
+MIN_SENTENCE_WORDS = 5
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_SPACE = re.compile(r"\s+")
+
+
+def split_sentences(text: object, *, original: bool = False) -> list[str]:
+    """A review's sentences, normalised so case and spacing cannot hide a copy.
+
+    `original=True` returns the same sentences as written, for display.
+    """
+    found = []
+    for part in _SENTENCE_END.split(str(text or "")):
+        written = _SPACE.sub(" ", part.strip())
+        if len(written.split(" ")) >= MIN_SENTENCE_WORDS:
+            found.append(written if original else written.casefold())
+    return found
+
+
+def _text_key(text: object) -> str:
+    """A review's identity as text: case and spacing folded, so a re-cased copy
+    of a review is the same text as the original."""
+    return _SPACE.sub(" ", str(text or "")).strip().casefold()
+
+
+def sentence_table(bodies: pd.Series) -> tuple[pd.Series, Counter]:
+    """Each review's sentences, and how many *distinct texts* each appears in.
+
+    Distinct texts, not reviews. The Datafiniti export lists one review once
+    per product variant, so 28% of its reviews are exact copies; counted per
+    review, every copy "reused" all its sentences and a genuine corpus lost
+    credibility for how it was exported. Exact copying is what `rel_max_cosine`
+    and the duplicate clusters measure. This measures recombination — the same
+    sentences turning up across *different* reviews — so a text listed twice
+    counts once. A sentence repeated inside one review counts once too.
+    """
+    per_review = bodies.apply(split_sentences)
+    counts: Counter = Counter()
+    seen: set[str] = set()
+    for key, sentences in zip(bodies.map(_text_key), per_review):
+        if key in seen:
+            continue
+        seen.add(key)
+        counts.update(set(sentences))
+    return per_review, counts
+
+
+def sentence_reuse(bodies: pd.Series) -> pd.Series:
+    """Per review: the share of its sentences that appear in another review.
+
+    NaN when no sentence is long enough to judge: not measured, which is not
+    the same as original.
+    """
+    per_review, counts = sentence_table(bodies)
+
+    def share(sentences: list[str]) -> float:
+        if not sentences:
+            return np.nan
+        return sum(counts[s] > 1 for s in sentences) / len(sentences)
+
+    return per_review.apply(share).astype("float64")
+
+
+def sentence_spread(bodies: pd.Series) -> pd.Series:
+    """Per review: log1p of how many *other* texts its typical sentence is in.
+
+    Separates coincidence from a template. Two genuine reviews sharing one
+    ordinary sentence have a spread near log1p(0.5); a template sentence
+    stamped across forty reviews sits near log1p(39). Median rather than mean,
+    so a single common line in an otherwise original review does not dominate.
+    """
+    per_review, counts = sentence_table(bodies)
+
+    def spread(sentences: list[str]) -> float:
+        if not sentences:
+            return np.nan
+        return float(np.log1p(np.median([counts[s] - 1 for s in sentences])))
+
+    return per_review.apply(spread).astype("float64")
+
+
+# ---------------------------------------------------------------------------
 # Bipartite projection
 # ---------------------------------------------------------------------------
 
@@ -145,8 +249,8 @@ GRAPH_FEATURES = (
 class RelationalExtractor(EmbeddingAwareExtractor):
     family = "relational"
     feature_names = FEATURES
-    # Text similarity reads only the review text, via embeddings, so it
-    # survives a corpus with no reviewer ids. The graph does not.
+    # Text similarity and sentence reuse read only the review text, so they
+    # survive a corpus with no reviewer ids. The graph does not.
     requirements = {feature: GRAPH for feature in GRAPH_FEATURES}
 
     def _compute(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -159,6 +263,11 @@ class RelationalExtractor(EmbeddingAwareExtractor):
                 out["rel_max_cosine"] = max_cos
             if self.wants("rel_dup_cluster_size"):
                 out["rel_dup_cluster_size"] = cluster_size
+
+        if self.wants("rel_sentence_reuse"):
+            out["rel_sentence_reuse"] = sentence_reuse(df["body"]).to_numpy()
+        if self.wants("rel_sentence_spread"):
+            out["rel_sentence_spread"] = sentence_spread(df["body"]).to_numpy()
 
         if self.wants_any(*GRAPH_FEATURES):
             for col, values in self._graph(df).items():

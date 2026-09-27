@@ -1,16 +1,16 @@
 # Features on the reference corpus
 
-34 of 37 features over 54,348 reviews. What the corpus cannot support is skipped, never zero-filled (SPEC_v3 §2.1).
+36 of 39 features over 54,348 reviews. What the corpus cannot support is skipped, never zero-filled (SPEC_v3 §2.1).
 
 ## Time budget
 
 | Family | Features | Wall time (s) | Reviews/s |
 | --- | ---: | ---: | ---: |
-| linguistic | 12 | 212.7 | 256 |
-| behavioural | 9 | 0.6 | 96,401 |
-| temporal | 6 | 15.0 | 3,626 |
-| relational | 7 | 10.1 | 5,371 |
-| **total** | **34** | **238.4** | |
+| linguistic | 12 | 210.4 | 258 |
+| behavioural | 9 | 0.4 | 140,553 |
+| temporal | 6 | 13.0 | 4,179 |
+| relational | 9 | 13.4 | 4,068 |
+| **total** | **36** | **237.1** | |
 
 Perplexity and embeddings are computed before the families run and are cached by text, so they are not in these timings.
 
@@ -28,6 +28,8 @@ A value missing on *some* rows is filled with the training-split median of that 
 
 | Family | Feature | Fill value | Rows imputed |
 | --- | --- | ---: | ---: |
-| temporal | `tmp_bimodality` | 0.7339 | 10,742 |
+| temporal | `tmp_bimodality` | 0.7322 | 10,733 |
+| relational | `rel_sentence_reuse` | 0 | 8 |
+| relational | `rel_sentence_spread` | 0 | 8 |
 
 Two fills are semantic rather than statistical: `beh_reviewer_rating_std` is 0 for a one-review account (it genuinely has no variance), and `tmp_reviewer_min_iat` is one year for a one-review account (no evidence of rapid posting).

@@ -57,12 +57,27 @@ def _meta_path(path: Path) -> Path:
     return path.with_suffix(".meta.json")
 
 
-def cached(cfg: Config, dataset_id: str, slice_id: str) -> Materialised | None:
+def cached(
+    cfg: Config, dataset_id: str, slice_id: str, *, adapter: DatasetAdapter | None = None
+) -> Materialised | None:
+    """The cached slice, if there is one.
+
+    Given the adapter, a slice written by an older revision of it counts as
+    absent: the adapter has since changed what it produces. Caches from before
+    revisions were recorded count as revision 1.
+    """
     path = slice_path(cfg, dataset_id, slice_id)
     meta = _meta_path(path)
     if not (path.exists() and meta.exists()):
         return None
-    return Materialised(path, json.loads(meta.read_text(encoding="utf-8")))
+    found = Materialised(path, json.loads(meta.read_text(encoding="utf-8")))
+    if adapter is not None and found.meta.get("adapter_revision", 1) != adapter.REVISION:
+        log.info(
+            "cache stale: %s/%s was written by adapter revision %s, now %s",
+            dataset_id, slice_id, found.meta.get("adapter_revision", 1), adapter.REVISION,
+        )
+        return None
+    return found
 
 
 def materialise(
@@ -78,7 +93,7 @@ def materialise(
     `limit` caps the rows read from the source. A cache that is complete, or
     already holds at least `limit` rows, is reused without touching the source.
     """
-    existing = None if refresh else cached(cfg, adapter.id, slice_id)
+    existing = None if refresh else cached(cfg, adapter.id, slice_id, adapter=adapter)
     if existing is not None and (existing.complete or (limit is not None and existing.meta["rows_in"] >= limit)):
         log.info("cache hit: %s/%s (%d rows)", adapter.id, slice_id, existing.rows)
         return existing
@@ -98,6 +113,7 @@ def materialise(
     meta = {
         "dataset_id": adapter.id,
         "slice_id": slice_id,
+        "adapter_revision": adapter.REVISION,
         "materialised_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "rows_in": len(raw),
         "rows_read_from_source": rows_read,

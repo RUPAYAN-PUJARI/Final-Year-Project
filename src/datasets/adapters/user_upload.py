@@ -325,3 +325,51 @@ def register(
     log.info("upload registered as %s (%s)", dataset_id, ", ".join(sorted(caps.fields())) or "text only")
     return entry
 
+
+
+def unregister(cfg: Config, dataset_id: str) -> dict:
+    """Remove an uploaded or scraped corpus: exactly what `register` created.
+
+    The stored file, the catalogue entry, the parquet cache of its slices and
+    the embedding caches keyed on it. Nothing else: the shipped catalogue is
+    configuration with verified licences, not an upload, and runs already
+    taken on the corpus are audit records — removing the data does not
+    un-measure it, so each run keeps its own stored copy of what it scored.
+    """
+    from src.datasets.registry import CATALOGUE_PATH, UPLOADS_CATALOGUE, read_catalogue
+
+    catalogue = cfg.paths.uploads / UPLOADS_CATALOGUE
+    uploads = read_catalogue(catalogue) if catalogue.exists() else []
+    if dataset_id not in {e.id for e in uploads}:
+        shipped = {e.id for e in read_catalogue(CATALOGUE_PATH)}
+        if dataset_id in shipped:
+            raise UploadError(
+                f"{dataset_id!r} is part of the shipped catalogue, not an upload, so it cannot be "
+                "removed here. Edit src/datasets/catalogue.yaml to change what ships."
+            )
+        raise KeyError(dataset_id)
+
+    # The id builds paths below; refuse anything that would resolve elsewhere.
+    folder = (cfg.paths.uploads / dataset_id).resolve()
+    if folder.parent != cfg.paths.uploads.resolve():
+        raise UploadError(f"refusing to remove {dataset_id!r}: it does not name an upload folder")
+
+    payload = yaml.safe_load(catalogue.read_text(encoding="utf-8")) or {}
+    kept = [d for d in payload.get("datasets", []) if d.get("id") != dataset_id]
+    catalogue.write_text(yaml.safe_dump({"datasets": kept}, sort_keys=False), encoding="utf-8")
+
+    removed: list[str] = []
+    for path in (folder, cfg.paths.cache / dataset_id):
+        if path.exists():
+            shutil.rmtree(path)
+            removed.append(str(path))
+    embeddings = cfg.paths.processed / "embeddings"
+    if embeddings.exists():
+        # `{id}__{slice}`: the double underscore stops one id matching another
+        # that merely starts with it.
+        for path in embeddings.glob(f"{dataset_id}__*.npz"):
+            path.unlink()
+            removed.append(str(path))
+
+    log.info("upload %s removed (%d paths)", dataset_id, len(removed))
+    return {"dataset_id": dataset_id, "removed": removed}

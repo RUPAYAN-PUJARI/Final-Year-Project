@@ -26,7 +26,8 @@ class TestCertaintyBounds:
         y = np.concatenate([np.zeros(60, dtype=int), np.ones(40, dtype=int)])
         lo, hi = certainty_bounds(raw, y)
         assert hi < 1.0, "a pure bucket still reported certainty"
-        assert hi == pytest.approx(40 / 41, rel=1e-6), "should be k/(k+1) for k in the bucket"
+        # Laplace's rule of succession: k successes in k trials, (k+1)/(k+2).
+        assert hi == pytest.approx(41 / 42, rel=1e-6), "should be (k+1)/(k+2) for k in the bucket"
         assert lo > 0.0
 
     def test_more_evidence_earns_more_confidence(self) -> None:
@@ -48,6 +49,39 @@ class TestCertaintyBounds:
         assert 0.0 < lo <= hi < 1.0
 
 
+    def test_one_camouflaged_positive_does_not_set_the_floor(self) -> None:
+        """Found on the rebuild that added template campaigns.
+
+        One well-camouflaged shill ranked 49th from the bottom of 11,000
+        calibration reviews. The floor used to come from the unbroken run of
+        negatives at the bottom, so that one review cut the evidence from about
+        1,250 reviews to 49 and lifted the floor from 0.0008 to 0.02 — and the
+        clip then raised every genuine review to it, while their observed rate
+        was 0.005. The floor must weigh the whole low region, not stop at the
+        first positive.
+        """
+        rng = np.random.default_rng(0)
+        negatives = np.sort(rng.uniform(0.0, 0.5, 2000))
+        raw = np.concatenate([negatives, [negatives[48] + 1e-9], np.full(200, 0.99)])
+        y = np.concatenate([np.zeros(2000, dtype=int), [1], np.ones(200, dtype=int)])
+        lo, hi = certainty_bounds(raw, y)
+        assert lo < 0.005, f"one positive at rank 49 still sets the floor at {lo:.4f}"
+        assert lo > 0.0
+
+    def test_a_large_pure_bottom_still_earns_a_low_floor(self) -> None:
+        raw = np.concatenate([np.linspace(0.0, 0.3, 1250), np.full(100, 0.95)])
+        y = np.concatenate([np.zeros(1250, dtype=int), np.ones(100, dtype=int)])
+        lo, _ = certainty_bounds(raw, y)
+        assert lo == pytest.approx(1 / 1252, rel=1e-6)
+
+    def test_the_bounds_are_ordered(self) -> None:
+        rng = np.random.default_rng(3)
+        raw = rng.uniform(0, 1, 500)
+        y = (rng.uniform(0, 1, 500) < raw).astype(int)
+        lo, hi = certainty_bounds(raw, y)
+        assert 0.0 < lo < hi < 1.0
+
+
 def test_scored_weights_never_read_as_absolute(offline_cfg, split_corpus) -> None:
     """End to end: no review may come back with w exactly 0 or exactly 1."""
     from src.models.fusion import CredibilityBundle
@@ -67,11 +101,17 @@ class TestDomainShift:
 
     @staticmethod
     def _patched(monkeypatch, here: float, reference: float):
-        """`domain_shift` measures this corpus first, then the reference one."""
+        """Stub both measurements, so nothing depends on the reference corpus.
+
+        That file is a gitignored build artefact. An earlier version of this
+        helper stubbed `_rating_gap` twice in call order, which only reached the
+        second value when the file happened to exist — so the tests passed on
+        a machine that had built an instrument and failed in CI, which has not.
+        """
         from src.runs import analysis
 
-        values = iter([here, reference])
-        monkeypatch.setattr(analysis, "_rating_gap", lambda frame: next(values))
+        monkeypatch.setattr(analysis, "_rating_gap", lambda frame: here)
+        monkeypatch.setattr(analysis, "_reference_gap", lambda cfg: reference)
         return analysis
 
     def test_a_familiar_corpus_raises_nothing(self, cfg, corpus, monkeypatch) -> None:
@@ -91,6 +131,6 @@ class TestDomainShift:
         """An instrument without a stored reference corpus must not crash a run."""
         from src.runs import analysis
 
-        monkeypatch.setattr(analysis, "_rating_gap", lambda frame: None)
+        monkeypatch.setattr(analysis, "_reference_gap", lambda cfg: None)
         out = analysis.domain_shift(cfg, corpus.assign(s=0.0))
         assert out["warning"] is None and out["ratio"] is None

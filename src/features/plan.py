@@ -164,6 +164,9 @@ class FeaturePlan:
                 for name, s in self.families.items()
             },
             "tier": {"level": self.tier.level, "reason": self.tier.reason},
+            # Recorded, not assumed: the feature set grows, and a run taken
+            # when there were 37 features must still read "of 37".
+            "total": len(requirement_table()),
         }
 
     @classmethod

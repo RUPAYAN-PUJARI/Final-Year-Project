@@ -17,6 +17,13 @@ known because this module put it there:
     Dou et al. (CIKM 2020) describe. Without these, a detector could win on
     account age alone and report a number that says more about this module than
     about the method.
+``template``
+    Many reviews stitched together from one small bank of stock sentences, each
+    review a different combination. No review is a copy of another, so
+    whole-review similarity reads them as ordinary; only sentence reuse gives
+    them away. Added after the model scored a fully templated corpus as mostly
+    credible: it had never seen one. Each campaign draws its own bank, so what
+    is learnable is the reuse pattern, not a particular set of sentences.
 
 Text comes from the Salminen corpus's injection pool, never from the host:
 machine-generated (``CG``) or human-written (``OR``), at a configurable mix,
@@ -45,7 +52,9 @@ from src.logging_conf import get_logger
 
 log = get_logger(__name__)
 
-KINDS = ("ring", "shill", "hired")
+KINDS = ("ring", "shill", "hired", "template")
+#: Campaigns that need no accounts: their signal is in the text alone.
+TEXT_ONLY_KINDS = ("shill", "template")
 
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 #: Word swaps that keep meaning, so a ring's copies stay near-duplicates of the
@@ -106,9 +115,8 @@ class TextPool:
             rng=np.random.default_rng(seed),
         )
 
-    def draw(self, kind: str, polarity: str, n: int) -> list[str]:
-        if n <= 0:
-            return []
+    def _candidates(self, kind: str, polarity: str, n: int) -> pd.Series:
+        """Pool texts of one kind that read with the wanted polarity."""
         frame = self.machine if kind == "machine" else self.human
         if frame.empty:
             frame = self.human if kind == "machine" else self.machine
@@ -129,6 +137,12 @@ class TextPool:
             self.polarity_fallbacks += n
         if candidates.empty:
             raise ValueError("the injection text pool is empty")
+        return candidates
+
+    def draw(self, kind: str, polarity: str, n: int) -> list[str]:
+        if n <= 0:
+            return []
+        candidates = self._candidates(kind, polarity, n)
         fresh = candidates[~candidates.isin(self._used)]
         if self.targets is not None and len(fresh):
             take = self._draw_matched(fresh, n)
@@ -142,6 +156,41 @@ class TextPool:
             take += [perturb(t, self.rng) for t in extra]
             self.reuses += shortfall
         return take
+
+    def sentences(self, kind: str, polarity: str, n: int) -> list[str]:
+        """A bank of `n` distinct sentences, harvested from unused pool texts.
+
+        Texts are taken whole and marked used, so no sentence in a bank also
+        arrives elsewhere inside the text it came from. Sentences shorter than
+        the reuse measure's minimum are skipped: a bank of stock phrases would
+        be invisible to the very feature these campaigns exist to teach.
+        """
+        from src.features.relational import split_sentences
+
+        candidates = self._candidates(kind, polarity, n)
+        fresh = candidates[~candidates.isin(self._used)]
+        if fresh.empty:
+            fresh = candidates
+        order = self.rng.permutation(len(fresh))
+        bank: list[str] = []
+        seen: set[str] = set()
+        for position in order:
+            text = fresh.iloc[int(position)]
+            self._used.add(text)
+            for sentence in split_sentences(text, original=True):
+                key = sentence.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    bank.append(sentence)
+            if len(bank) >= n:
+                break
+        return bank[:n]
+
+    def target_length(self) -> float | None:
+        """One review length drawn from the host corpus, if one was given."""
+        if self.targets is None or not len(self.targets):
+            return None
+        return float(self.rng.choice(self.targets))
 
     def _draw_matched(self, fresh: pd.Series, n: int) -> list[str]:
         """Sample texts so their lengths follow the host distribution.
@@ -371,6 +420,58 @@ def _hired(ctx: _Context, budget: int, polarity: str, for_hire: np.ndarray) -> i
     return written
 
 
+def _template(ctx: _Context, budget: int, polarity: str) -> int:
+    """A template campaign: one bank of stock sentences, many recombinations.
+
+    Each review picks sentences from the bank until it reaches a length drawn
+    from the host corpus, so the campaign follows the host's length
+    distribution as every other campaign does. Accounts are mostly single-use,
+    as on the storefronts that prompted this; the reuse is in the text.
+    """
+    k = int(ctx.rng.integers(ctx.cfg.ring_targets[0], ctx.cfg.ring_targets[1] + 1))
+    idx = ctx.rng.choice(len(ctx.targets), size=min(k, len(ctx.targets)), replace=False, p=ctx.targets["weight"])
+    products = ctx.targets.iloc[idx]
+    lo, hi = ctx.window(products)
+
+    kind = "machine" if ctx.rng.random() < ctx.cfg.machine_text_share else "human"
+    size = int(ctx.rng.integers(ctx.cfg.template_bank[0], ctx.cfg.template_bank[1] + 1))
+    bank = ctx.pool.sentences(kind, polarity, size)
+    if len(bank) < 3:
+        return 0  # nothing to recombine: the caller falls back to shills
+
+    total = min(budget, int(ctx.rng.integers(ctx.cfg.template_size[0], ctx.cfg.template_size[1] + 1)))
+    campaign = len(ctx.rows)
+    accounts: list[str] = []
+    for i in range(total):
+        target = ctx.pool.target_length()
+        wanted = 4 if target is None else None
+        order = ctx.rng.permutation(len(bank))
+        chosen: list[str] = []
+        words = 0
+        for position in order:
+            chosen.append(bank[int(position)])
+            words += len(bank[int(position)].split())
+            if len(chosen) < 2:
+                continue
+            if (wanted is not None and len(chosen) >= wanted) or (target is not None and words >= target):
+                break
+        # Mostly one review per account; now and then an account posts twice.
+        if accounts and ctx.rng.random() < 0.2:
+            account = accounts[int(ctx.rng.integers(len(accounts)))]
+        else:
+            account = ctx.account(f"template{campaign}-{len(accounts)}")
+            accounts.append(account)
+        ctx.emit(
+            product=products.iloc[i % len(products)],
+            reviewer=account,
+            text=" ".join(chosen),
+            polarity=polarity,
+            ts=ctx.when(lo, hi) if ctx.caps.has_timestamp else pd.NaT,
+            kind="template",
+        )
+    return total
+
+
 def inject(
     host: pd.DataFrame,
     caps: DatasetCapabilities,
@@ -394,12 +495,16 @@ def inject(
     if unknown:
         raise ValueError(f"unknown campaign kinds {sorted(unknown)}")
     if not caps.has_reviewer_id:
-        # Without accounts there is no ring and nobody to hire: only lone reviews.
-        kinds = ("shill",)
+        # Without accounts there is no ring and nobody to hire. Lone reviews
+        # and templates need none: their signal is in the text.
+        kinds = tuple(k for k in kinds if k in TEXT_ONLY_KINDS) or ("shill",)
     rng = np.random.default_rng(seed)
     ctx = _Context(host, caps, cfg, pool, rng, seed, _targets(host, caps, cfg.min_target_reviews))
 
-    shares = {"ring": cfg.ring_share, "shill": cfg.shill_share, "hired": cfg.hired_share}
+    shares = {
+        "ring": cfg.ring_share, "shill": cfg.shill_share,
+        "hired": cfg.hired_share, "template": cfg.template_share,
+    }
     weights = np.array([shares[k] for k in kinds], dtype="float64")
     budgets = np.floor(n * weights / weights.sum()).astype(int)
     budgets[0] += n - budgets.sum()
@@ -420,6 +525,11 @@ def inject(
             elif kind == "hired":
                 got = _hired(ctx, budget - written, side(), for_hire)
                 if got == 0:  # nobody to hire: make up the shortfall with shills
+                    kind = "shill"
+                written += got
+            elif kind == "template":
+                got = _template(ctx, budget - written, side())
+                if got == 0:  # no bank could be built: make up the shortfall with shills
                     kind = "shill"
                 written += got
             else:

@@ -7,6 +7,8 @@ them. The API wiring around them is tested in `test_api.py`.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -152,9 +154,12 @@ def test_the_store_lives_inside_the_configured_runs_path(tmp_cfg, tmp_path):
     lock a running audit out of it.
     """
     store = RunStore.for_config(tmp_cfg)
-    url = str(store.engine.url)
-    assert tmp_path.as_posix() in url
-    assert "data/runs/trustlens.db" not in url
+    # Compare the database path itself, not the rendered URL: newer SQLAlchemy
+    # percent-encodes a Windows drive colon (`C%3A`), so a substring check on
+    # the URL passed on Linux and failed on Windows for the same, correct store.
+    database = Path(store.engine.url.database).resolve()
+    assert database.is_relative_to(tmp_path.resolve())
+    assert "data/runs/trustlens.db" not in database.as_posix()
 
 
 def test_a_postgres_url_is_left_alone(tmp_cfg):

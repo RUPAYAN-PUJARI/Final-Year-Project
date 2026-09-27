@@ -36,7 +36,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-from src import artifacts
+from src import artifacts, cancellation
 from src.compat import HAS_TORCH, HAS_TRANSFORMERS
 from src.config import Config
 from src.features.base import content_hash
@@ -45,7 +45,11 @@ from src.logging_conf import get_logger, timed
 log = get_logger(__name__)
 
 COLUMNS = ["ling_perplexity", "ling_burstiness"]
-SAVE_EVERY = 20_000
+#: Texts scored between saves and progress reports. At about 20 a second on a
+#: CPU that is a report every minute or two, and an interruption loses at most
+#: that much. It was 20,000 — a quarter of an hour between reports, which on a
+#: large run looked exactly like a hang.
+SAVE_EVERY = 2_000
 
 
 def available() -> bool:
@@ -92,6 +96,7 @@ class PerplexityScorer:
         torch = self.torch
         done = 0
         for start in range(0, n, batch_size):
+            cancellation.check()
             idx = order[start : start + batch_size]
             chunk = [texts[i] if texts[i].strip() else " " for i in idx]
             enc = self.tokenizer(
@@ -200,6 +205,8 @@ def build_cache(
         chunk = todo.iloc[start : start + SAVE_EVERY]
         if progress:
             progress(start / len(todo), f"scoring token surprisal ({start:,} of {len(todo):,} texts)")
+        # After reporting, before the work: a stop loses nothing already saved.
+        cancellation.check()
         with timed(log, "perplexity scoring") as meta:
             mean_nll, std_nll = scorer.score(
                 chunk["body"].astype("string").fillna("").tolist(),

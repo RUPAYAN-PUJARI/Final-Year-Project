@@ -197,7 +197,7 @@ function ComparisonTable({ comparison, onOpen }: { comparison: Comparison; onOpe
                   .join('  ')
               }
             />
-            <Row label="Features" runs={comparison.runs} render={(r) => `${r.active.length} / 37`} />
+            <Row label="Features" runs={comparison.runs} render={(r) => `${r.active.length} / ${r.features_total ?? 37}`} />
             <Row label="Instrument" runs={comparison.runs} render={(r) => r.instrument_id} />
             <Row label="Licence" runs={comparison.runs} render={(r) => r.licence} />
           </tbody>

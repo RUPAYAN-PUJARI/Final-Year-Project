@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import type { Catalogue, DatasetCard } from '../lib/api'
 import { useAsync } from '../lib/hooks'
@@ -70,6 +70,10 @@ export function DatasetPicker({
             disabled={!data.instrument_built}
             onSelect={() => setSelected(selected === entry.id ? null : entry.id)}
             onStarted={onStarted}
+            onRemoved={() => {
+              if (selected === entry.id) setSelected(null)
+              catalogue.reload()
+            }}
           />
         ))}
       </div>
@@ -103,6 +107,7 @@ function DatasetEntry({
   disabled,
   onSelect,
   onStarted,
+  onRemoved,
 }: {
   entry: DatasetCard
   sampleSizes: number[]
@@ -110,9 +115,18 @@ function DatasetEntry({
   disabled: boolean
   onSelect: () => void
   onStarted: (runId: string) => void
+  onRemoved: () => void
 }) {
   const [slice, setSlice] = useState(entry.slices[0]?.id ?? 'all')
-  const [sample, setSample] = useState<number | 'all'>(sampleSizes[0] ?? 'all')
+  const sliceSize = entry.slices.find((s) => s.id === slice)?.approx_size ?? entry.approx_size
+  const options = useMemo(() => sampleOptions(sampleSizes, sliceSize), [sampleSizes, sliceSize])
+  const [sample, setSample] = useState<number | 'all'>(options[0])
+
+  // A size that was on offer for one slice may exceed the next; fall back
+  // rather than send a request the corpus cannot satisfy.
+  useEffect(() => {
+    if (!options.includes(sample)) setSample(options[0])
+  }, [options, sample])
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -137,7 +151,12 @@ function DatasetEntry({
         </button>
       }
       hint={entry.description}
-      actions={<Tag>{entry.source}</Tag>}
+      actions={
+        <div className="flex items-center gap-1.5">
+          <Tag>{entry.source}</Tag>
+          {entry.removable && <RemoveControl entry={entry} onRemoved={onRemoved} />}
+        </div>
+      }
     >
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <FamilyIndicators families={entry.families} tier={entry.tier} />
@@ -185,9 +204,9 @@ function DatasetEntry({
             <div>
               <span className="block label mb-1">Sample size</span>
               <div className="flex items-center gap-1.5">
-                {[...sampleSizes, 'all' as const].map((size) => (
+                {options.map((size) => (
                   <Button key={String(size)} active={sample === size} onClick={() => setSample(size)}>
-                    {size === 'all' ? 'all' : count(size)}
+                    {size === 'all' ? (sliceSize ? `all ${count(sliceSize)}` : 'all') : count(size)}
                   </Button>
                 ))}
               </div>
@@ -205,6 +224,7 @@ function DatasetEntry({
           <p className="text-[11px] text-muted leading-relaxed">
             Δ measured on a sample is a claim about that sample. The run records its size and seed.
           </p>
+          <LongRunNote reviews={sample === 'all' ? sliceSize : sample} />
           {error && <p className="text-[11px] text-alert leading-relaxed">{error}</p>}
         </div>
       )}
@@ -330,4 +350,90 @@ function UploadCard({ onUploaded }: { onUploaded: () => void }) {
       )}
     </Panel>
   )
+}
+
+/**
+ * Remove an uploaded or scraped corpus, in two steps.
+ *
+ * Inline rather than a browser dialog, so the question sits next to the thing
+ * it is about. Runs already taken on the corpus are kept, and the prompt says
+ * so: removing the data does not un-measure it.
+ */
+function RemoveControl({ entry, onRemoved }: { entry: DatasetCard; onRemoved: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const remove = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.removeDataset(entry.id)
+      onRemoved()
+    } catch (err) {
+      setError(err instanceof Error ? ((err as { detail?: string }).detail ?? err.message) : String(err))
+      setBusy(false)
+    }
+  }
+
+  if (!confirming) {
+    return (
+      <button
+        onClick={() => setConfirming(true)}
+        aria-label={`Remove ${entry.display_name}`}
+        title="Remove this corpus"
+        className="w-6 h-6 inline-flex items-center justify-center text-muted hover:text-ink border border-transparent hover:border-rule rounded-[2px]"
+      >
+        <span aria-hidden>×</span>
+      </button>
+    )
+  }
+  return (
+    <div className="flex items-center gap-1.5" role="group" aria-label="Confirm removal">
+      <span className="text-[11px] text-muted hidden sm:inline">Remove? Runs are kept.</span>
+      <Button onClick={remove} disabled={busy}>
+        {busy ? 'Removing…' : 'Remove'}
+      </Button>
+      <Button onClick={() => setConfirming(false)} disabled={busy}>
+        Keep
+      </Button>
+      {error && <span className="text-[11px] text-alert">{error}</span>}
+    </div>
+  )
+}
+
+/**
+ * Seconds per review for a first analysis on a CPU: embedding (~73/s) plus
+ * token-surprisal scoring (~22/s), measured on a 12-core machine, plus tagging
+ * and the rest. Later runs of the same corpus reuse both and are far quicker.
+ */
+const FIRST_RUN_SECONDS_PER_REVIEW = 0.065
+/** Below this a run is quick enough not to need a warning. */
+const LONG_RUN_REVIEWS = 20_000
+
+/** A heads-up before a run that will take the better part of an hour. */
+function LongRunNote({ reviews }: { reviews: number | null | undefined }) {
+  if (!reviews || reviews < LONG_RUN_REVIEWS) return null
+  const minutes = Math.max(5, Math.round((reviews * FIRST_RUN_SECONDS_PER_REVIEW) / 60 / 5) * 5)
+  const span = minutes >= 90 ? `about ${(minutes / 60).toFixed(1)} hours` : `about ${minutes} minutes`
+  return (
+    <p className="text-[11px] text-ink-soft leading-relaxed border-l-2 border-rule pl-2.5">
+      A first analysis of {count(reviews)} reviews takes {span} on a CPU: every review is embedded
+      and scored for token surprisal. Both are saved, so a later run of this corpus is much quicker.
+      Progress and the time left are shown as it runs, and it can be cancelled.
+    </p>
+  )
+}
+
+/**
+ * The sample sizes worth offering for a slice of `total` reviews.
+ *
+ * Only sizes strictly smaller than the slice: offering 10,000 of a 411-review
+ * corpus invites a request that silently becomes "all", and records a sample
+ * size that was never drawn. "all" is always last, so a small corpus offers it
+ * alone. An unknown size leaves every configured option in place.
+ */
+export function sampleOptions(sizes: number[], total: number | null | undefined): (number | 'all')[] {
+  const smaller = total && total > 0 ? sizes.filter((size) => size < total) : sizes
+  return [...[...smaller].sort((a, b) => a - b), 'all']
 }

@@ -108,7 +108,9 @@ class TestBuild:
         assert (injected["label_weak"] == 1).all()
         assert (injected["source"] == "injection").all()
         assert (corpus.loc[~corpus["is_synthetic"], "label_weak"] == 0).all()
-        assert set(injected["campaign"].dropna()) <= {"ring", "shill", "hired"}
+        from src.data.injection import KINDS
+
+        assert set(injected["campaign"].dropna()) <= set(KINDS)
 
     def test_skipped_features_are_recorded_with_reasons(self, built) -> None:
         skipped = built.meta["plan"]["skipped"]

@@ -4,7 +4,7 @@ import type { RunStatus } from './lib/api'
 import { useAsync, useTheme } from './lib/hooks'
 import { DatasetPicker } from './components/DatasetPicker'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { RunProgress } from './components/RunProgress'
+import { CancelControl, RunProgress } from './components/RunProgress'
 import { Button, EmptyState, ErrorState, LoadingPanel, Panel } from './components/primitives'
 import { Verdict } from './views/Verdict'
 import { Reviews } from './views/Reviews'
@@ -38,6 +38,16 @@ export default function App() {
   const health = useAsync(() => api.health(), [])
   const runs = useAsync(() => api.runs(), [screen], screen === 'runs' || screen === 'compare')
 
+  // Keep the Runs list live while anything is in flight, so progress, the
+  // queue and a cancel show up without pressing Refresh.
+  const inFlight = screen === 'runs' && (runs.data ?? []).some((r) => r.status === 'queued' || r.status === 'running')
+  const reloadRuns = runs.reload
+  useEffect(() => {
+    if (!inFlight) return
+    const timer = setInterval(reloadRuns, 3000)
+    return () => clearInterval(timer)
+  }, [inFlight, reloadRuns])
+
   // Deep links: /?run=run-2026…#reviews keeps a finding shareable.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -48,6 +58,16 @@ export default function App() {
     }
     const hash = window.location.hash.replace('#', '') as Tab
     if (TABS.some((t) => t.key === hash)) setTab(hash)
+
+    // A deep link pasted into a tab that already has the app open changes only
+    // the hash, which reloads nothing; follow it. (`replaceState` below does
+    // not fire this event, so the two cannot chase each other.)
+    const follow = () => {
+      const next = window.location.hash.replace('#', '') as Tab
+      if (TABS.some((t) => t.key === next)) setTab(next)
+    }
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
   }, [])
 
   useEffect(() => {
@@ -195,7 +215,7 @@ function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (t
       </Panel>
     )
   }
-  if (status.data.status !== 'done') return <RunProgress run={status.data} />
+  if (status.data.status !== 'done') return <RunProgress run={status.data} onChanged={status.reload} />
   if (report.error) return <ErrorState error={report.error} onRetry={report.reload} />
   if (!report.data) {
     return (
@@ -247,7 +267,7 @@ function RunScreen({ runId, tab, setTab }: { runId: string; tab: Tab; setTab: (t
       <div className="animate-fade-up">
         <ErrorBoundary key={tab} label={`The ${tab} view`}>
         {tab === 'verdict' && <Verdict report={data} onOpenReviews={() => setTab('reviews')} />}
-        {tab === 'reviews' && <Reviews runId={runId} />}
+        {tab === 'reviews' && <Reviews runId={runId} templateWarning={data.template?.warning ?? null} />}
         {tab === 'network' && (
           <Suspense fallback={<Panel title="Network"><LoadingPanel label="Loading the graph" rows={6} /></Panel>}>
             <Network network={data.network} />
@@ -321,7 +341,16 @@ function RunList({
                 <span className="text-muted"> / {run.summary?.slice ?? run.slice_id}</span>
               </td>
               <td className={run.status === 'failed' ? 'text-alert' : 'text-muted'}>
-                {run.status === 'running' ? `${run.stage} ${Math.round(run.progress * 100)}%` : run.status}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span>
+                    {run.status === 'running'
+                      ? `${run.stage} ${Math.round(run.progress * 100)}%`
+                      : run.status === 'queued' && run.queue?.running
+                        ? `queued · ${run.queue.ahead} ahead`
+                        : run.status}
+                  </span>
+                  <CancelControl run={run} onChanged={onRefresh} />
+                </div>
               </td>
               <td className="num text-right">{run.summary ? count(run.summary.n) : '—'}</td>
               <td className="num text-right text-ink">{run.summary ? signed(run.summary.delta, 4) : '—'}</td>

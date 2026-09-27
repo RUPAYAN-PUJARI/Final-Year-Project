@@ -159,6 +159,8 @@ class Instrument:
         bundle, metrics, scores = fusion.fit_bundle(
             self.cfg, self.text_model(), train=split("train"), calibration=split("calibration"), test=split("test")
         )
+        if "campaign" in corpus.columns:
+            metrics["by_campaign"] = fusion.campaign_breakdown(get_split(corpus, "test")["campaign"], scores["w"])
         directory = self.root / "plans" / plan.id
         bundle.save(directory)
         fusion.write_metrics(directory / "metrics.json", {**metrics, "plan": plan.as_dict()})
@@ -377,7 +379,7 @@ def _feature_report(meta: dict) -> str:
     lines = [
         "# Features on the reference corpus",
         "",
-        f"{len(plan['active'])} of 37 features over {rows:,} reviews. What the corpus cannot "
+        f"{len(plan['active'])} of {plan.get('total', 37)} features over {rows:,} reviews. What the corpus cannot "
         "support is skipped, never zero-filled (SPEC_v3 §2.1).",
         "",
         "## Time budget",
@@ -464,7 +466,7 @@ def _card(meta: dict) -> str:
         "",
         "## Features",
         "",
-        f"- {len(meta['features'])} of 37 features. Embeddings: `{meta['embedding_backend']}`. "
+        f"- {len(meta['features'])} of {meta['plan'].get('total', 37)} features. Embeddings: `{meta['embedding_backend']}`. "
         f"Perplexity: `{meta['perplexity_model'] or 'not available'}`.",
         "- Skipped because the reference corpus lacks their input, so no plan can include them:",
     ]

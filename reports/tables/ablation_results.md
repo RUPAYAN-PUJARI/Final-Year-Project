@@ -1,26 +1,26 @@
 # Ablation study
 
-Each family row refits the tabular branch, the fusion and the calibrator on the reference corpus with that family removed. Classification metrics are on the reviewer-disjoint test split of the instrument's reference corpus (`inst-20260922-484ca370`).
+Each family row refits the tabular branch, the fusion and the calibrator on the reference corpus with that family removed. Classification metrics are on the reviewer-disjoint test split of the instrument's reference corpus (`inst-20260927-b06f7b4f`).
 
 | Configuration | Features | ROC-AUC | PR-AUC | F1 | ECE | Δ span | Recovery MAE |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Full model** | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0696 | 0.0032 |
-| − linguistic | 22 | 0.9865 | 0.9484 | 0.9148 | 0.0020 | +0.0666 | 0.0058 |
-| − behavioural | 25 | 0.9787 | 0.9192 | 0.8880 | 0.0035 | +0.0691 | 0.0036 |
-| − temporal | 28 | 0.9844 | 0.9284 | 0.8810 | 0.0034 | +0.0689 | 0.0018 |
-| − relational | 27 | 0.9655 | 0.8635 | 0.8221 | 0.0025 | +0.0653 | 0.0090 |
-| Text only | 0 | 0.8057 | 0.5987 | 0.6388 | 0.0083 | +0.0673 | 0.0090 |
-| Hard filter instead of soft weighting | 34 | 0.9841 | 0.9352 | 0.8972 | 0.0026 | +0.0698 | 0.0017 |
+| **Full model** | 36 | 0.9841 | 0.9410 | 0.9019 | 0.0033 | +0.0672 | 0.0038 |
+| − linguistic | 24 | 0.9876 | 0.9477 | 0.9103 | 0.0035 | +0.0682 | 0.0044 |
+| − behavioural | 27 | 0.9795 | 0.9259 | 0.8886 | 0.0032 | +0.0664 | 0.0046 |
+| − temporal | 30 | 0.9824 | 0.9297 | 0.8898 | 0.0034 | +0.0661 | 0.0039 |
+| − relational | 27 | 0.9661 | 0.8721 | 0.8226 | 0.0028 | +0.0627 | 0.0109 |
+| Text only | 0 | 0.8134 | 0.6319 | 0.6658 | 0.0066 | +0.0671 | 0.0099 |
+| Hard filter instead of soft weighting | 36 | 0.9841 | 0.9410 | 0.9019 | 0.0033 | +0.0674 | 0.0033 |
 
 ## What it says
 
-- Removing **relational** costs the most PR-AUC (0.0716 lost): it is the load-bearing family.
-- Removing **linguistic** costs the least (-0.0132).
-- **Text only** reaches PR-AUC 0.5987 against the full model's 0.9352. That gap is what the account-level and graph-level evidence buys, and it is the argument for this project over a plain text classifier.
+- Removing **relational** costs the most PR-AUC (0.0689 lost): it is the load-bearing family.
+- Removing **linguistic** costs the least (-0.0067).
+- **Text only** reaches PR-AUC 0.6319 against the full model's 0.9410. That gap is what the account-level and graph-level evidence buys, and it is the argument for this project over a plain text classifier.
 
 ## Soft weighting versus hard filtering (§1.4)
 
-Recovery MAE: soft 0.0032 against hard 0.0017; Δ span +0.0696 against +0.0698. On this corpus **hard filtering** recovers the injection rate more accurately. The classification columns are identical in that row by construction: the same model, a different aggregation rule.
+Recovery MAE: soft 0.0038 against hard 0.0033; Δ span +0.0672 against +0.0674. On this corpus **hard filtering** recovers the injection rate more accurately. The classification columns are identical in that row by construction: the same model, a different aggregation rule.
 
 ## Caption
 

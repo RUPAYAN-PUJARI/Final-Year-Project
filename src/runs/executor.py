@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from src import artifacts
+from src import artifacts, cancellation
 from src.config import Config
 from src.datasets import cache, sampling
 from src.datasets.base import DatasetUnavailable
@@ -49,11 +49,22 @@ assert set(STAGE_SPAN) | {"queued", "done"} == set(STAGES), "STAGE_SPAN is out o
 
 #: Within extraction: embeddings, surprisal, then the families.
 EXTRACT_STEPS = (("embedding", 0.00, 0.15), ("scoring token surprisal", 0.15, 0.80), ("features", 0.80, 1.00))
+#: Steps long and steady enough to estimate the time left for.
+TIMED_STEPS = ("embedding", "scoring token surprisal")
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 60:
+        return "under a minute"
+    minutes = round(seconds / 60)
+    if minutes < 90:
+        return f"about {minutes} min"
+    return f"about {minutes / 60:.1f} h"
 
 SCORED_COLUMNS = [
     "review_id", "product_id", "reviewer_id", "rating", "title", "body", "timestamp",
     "verified_purchase", "helpful_votes", "product_category", "s", "p_tabular", "p_text",
-    "p_manipulated", "w",
+    "p_manipulated", "w", "sentence_reuse",
 ]
 
 
@@ -65,22 +76,49 @@ class Reporter:
         self.current = "loading"
         self._last = 0.0
         self._message: str | None = None
+        self._step: str | None = None
+        self._step_started = 0.0
 
     def stage(self, name: str, message: str) -> None:
+        cancellation.check()
         self.current = name
         self._write(STAGE_SPAN[name][0], message, force=True)
 
     def __call__(self, fraction: float, message: str) -> None:
+        # Every progress report is also a place the run can be stopped.
+        cancellation.check()
         if message == "credibility model":
             self.stage("scoring", "Scoring credibility")
             return
         lo, hi = STAGE_SPAN[self.current]
+        step = None
         if self.current == "extracting":
             for key, a, b in EXTRACT_STEPS:
                 if key in message:
                     lo, hi = lo + (hi - lo) * a, lo + (hi - lo) * b
+                    step = key
                     break
-        self._write(lo + (hi - lo) * max(0.0, min(fraction, 1.0)), message[:1].upper() + message[1:])
+        fraction = max(0.0, min(fraction, 1.0))
+        text = message[:1].upper() + message[1:]
+        if step in TIMED_STEPS:
+            text += self._time_left(step, fraction)
+        self._write(lo + (hi - lo) * fraction, text)
+
+    def _time_left(self, step: str, fraction: float) -> str:
+        """An estimate from the step's own pace, once there is enough to go on.
+
+        Embedding and surprisal scoring dominate a large run and proceed at a
+        steady rate, so elapsed / done is a fair guide. Without it a correct
+        but slow run is indistinguishable from a stuck one.
+        """
+        now = time.monotonic()
+        if step != self._step:
+            self._step, self._step_started = step, now
+            return ""
+        elapsed = now - self._step_started
+        if fraction < 0.02 or elapsed < 5:
+            return ""
+        return f" — {_duration(elapsed * (1 - fraction) / fraction)} left"
 
     def _write(self, progress: float, message: str, force: bool = False) -> None:
         now = time.monotonic()
@@ -134,6 +172,7 @@ def execute(cfg: Config, store: RunStore, run_id: str, instrument: Instrument | 
     )
 
     reporter.stage("aggregating", "Aggregating")
+    scored = scored.assign(sentence_reuse=analysis.sentence_reuse(scored["body"]))
     report = build_report(cfg, run, entry, instrument, plan, load, scored, features, feature_report)
     directory = artifacts.run_dir(cfg, run_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -183,6 +222,7 @@ def build_report(
         "strip": analysis.strip(scored["w"].to_numpy()),
         "histograms": analysis.histograms(scored),
         "domain": analysis.domain_shift(cfg, scored),
+        "template": analysis.template_reuse(scored),
         "drivers": analysis.drivers(scored),
         "timeline": analysis.timeline(scored, features),
         "network": analysis.network(cfg, scored),
@@ -213,19 +253,30 @@ def summarise(report: dict) -> dict:
         "tier": plan["tier"],
         "plan_id": plan["id"],
         "active": plan["active"],
+        "features_total": plan.get("total", 37),
         "families": {k: v["status"] for k, v in plan["families"].items()},
         "instrument_id": report["instrument"]["id"],
     }
 
 
 class RunManager:
-    """Owns the worker thread and the one loaded instrument."""
+    """Owns the worker thread, the one loaded instrument, and the stop requests.
+
+    One analysis runs at a time; the rest wait in submission order. Each run
+    gets a cancellation token that the long loops poll, which is what makes a
+    run stoppable at all: a cancel ends it, a shutdown interrupts it and leaves
+    it queued to resume, and either takes effect within seconds.
+    """
 
     def __init__(self, cfg: Config, store: RunStore) -> None:
         self.cfg, self.store = cfg, store
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trustlens-run")
         self._instrument: Instrument | None = None
         self._lock = threading.Lock()
+        self._tokens: dict[str, cancellation.Token] = {}
+        self._order: list[str] = []
+        self._running: str | None = None
+        self._closing = False
 
     def instrument(self) -> Instrument:
         with self._lock:
@@ -235,29 +286,104 @@ class RunManager:
             return self._instrument
 
     def submit(self, run_id: str) -> None:
+        with self._lock:
+            self._tokens[run_id] = cancellation.Token()
+            self._order.append(run_id)
         self._pool.submit(self._run, run_id)
 
     def _run(self, run_id: str) -> None:
+        with self._lock:
+            token = self._tokens.get(run_id) or cancellation.Token()
+            if token.cancelled or self._closing:
+                # Cancelled while it waited, or the server is going down: it
+                # never starts, and a shutdown leaves it queued to resume.
+                self._forget(run_id)
+                return
+            self._running = run_id
         try:
-            execute(self.cfg, self.store, run_id, instrument=self.instrument())
+            with cancellation.bound(token):
+                execute(self.cfg, self.store, run_id, instrument=self.instrument())
             log.info("run %s finished", run_id)
+        except cancellation.Cancelled as stop:
+            if stop.reason == cancellation.SHUTDOWN:
+                self.store.interrupt(run_id)
+                log.info("run %s interrupted by shutdown; it resumes on the next start", run_id)
+            else:
+                self.store.cancel(run_id, "Cancelled while running")
+                log.info("run %s cancelled", run_id)
         except DatasetUnavailable as exc:
             self.store.fail(run_id, f"{exc}")
         except Exception as exc:  # the run records the failure; the worker lives on
             log.error("run %s failed: %s", run_id, traceback.format_exc())
             self.store.fail(run_id, f"{type(exc).__name__}: {exc}")
+        finally:
+            with self._lock:
+                self._running = None
+                self._forget(run_id)
+
+    def _forget(self, run_id: str) -> None:
+        """Drop a run's bookkeeping. Call with the lock held."""
+        self._tokens.pop(run_id, None)
+        if run_id in self._order:
+            self._order.remove(run_id)
+
+    def cancel(self, run_id: str) -> RunRecord:
+        """Stop a queued or running analysis. A finished one cannot be cancelled."""
+        record = self.store.get(run_id)
+        if record.status not in ("queued", "running"):
+            raise ValueError(f"run {run_id} is {record.status}; only a queued or running run can be cancelled")
+        with self._lock:
+            token = self._tokens.get(run_id)
+            running = self._running == run_id
+            if token is not None:
+                token.cancel(cancellation.USER)
+        if running:
+            # The worker acknowledges at its next checkpoint, within seconds.
+            self.store.update(run_id, message="Cancelling…")
+        else:
+            # Waiting, or left behind by an earlier process: nothing to stop.
+            self.store.cancel(run_id, "Cancelled before it started")
+        return self.store.get(run_id)
+
+    def queue_position(self, run_id: str) -> dict | None:
+        """For a waiting run: how many are ahead of it, and which is running."""
+        with self._lock:
+            if run_id not in self._order or run_id == self._running:
+                return None
+            ahead = self._order.index(run_id)
+            return {"ahead": ahead, "running": self._running}
 
     def resume(self) -> list[str]:
         """Re-queue anything a previous server process left unfinished."""
         resumed = []
         for run in self.store.unfinished():
             self.store.update(run.run_id, status="queued", stage="queued", progress=0.0,
-                              message="Resumed after a server restart")
+                              message="Resumed after a server restart. Cancel it if it is no longer wanted.")
             self.submit(run.run_id)
             resumed.append(run.run_id)
         if resumed:
             log.info("resumed %d unfinished run(s): %s", len(resumed), ", ".join(resumed))
         return resumed
 
-    def shutdown(self) -> None:
+    def shutdown(self, wait: float = 0.0) -> bool:
+        """Stop promptly, leaving unfinished work to resume on the next start.
+
+        Cancelling queued futures is not enough on its own: the running one
+        keeps going, and Python joins the pool's thread before the process
+        exits, so the server that "stopped" lived on until the analysis
+        finished. The running analysis is interrupted at its next checkpoint
+        instead, and returns to the queue with its saved work intact.
+
+        `wait` bounds how long to wait for the worker to acknowledge, so the run
+        is recorded as interrupted before the process goes. Returns whether the
+        worker is idle.
+        """
+        with self._lock:
+            self._closing = True
+            for token in self._tokens.values():
+                token.cancel(cancellation.SHUTDOWN)
         self._pool.shutdown(wait=False, cancel_futures=True)
+        deadline = time.monotonic() + wait
+        while self._running is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return self._running is None

@@ -202,6 +202,11 @@ class DatasetAdapter(ABC):
     declaration the same way.
     """
 
+    #: Bump when a change to the adapter alters the rows it produces. A cached
+    #: slice written by an older revision is then stale and re-read, instead of
+    #: the corrected adapter serving the uncorrected data it cached earlier.
+    REVISION: int = 1
+
     def __init__(self, entry: CatalogueEntry, raw_root: Path) -> None:
         self.entry = entry
         self.raw_root = Path(raw_root)

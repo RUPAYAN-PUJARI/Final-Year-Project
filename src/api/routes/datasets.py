@@ -6,9 +6,10 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 
-from src.api.deps import get_manager, get_settings
+from src.api.deps import get_manager, get_settings, get_store
+from src.runs.store import RunStore
 from src.api.schemas import Catalogue, DatasetCard, FamilyIndicator, SliceInfo, WithheldDataset
 from src.config import Config
 from src.datasets import cache
@@ -69,6 +70,7 @@ def card(cfg: Config, entry: CatalogueEntry) -> DatasetCard:
         ],
         availability=_availability(cfg, entry),
         withheld_reason=entry.blocked_reason,
+        removable=entry.source == "upload",
     )
 
 
@@ -89,6 +91,32 @@ def catalogue(cfg: Config = Depends(get_settings)) -> Catalogue:
         sample_sizes=cfg.datasets.sample_sizes,
         instrument_built=built,
     )
+
+
+@router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove(
+    dataset_id: str,
+    cfg: Config = Depends(get_settings),
+    store: RunStore = Depends(get_store),
+) -> Response:
+    """Remove an uploaded or scraped corpus. Runs already taken on it are kept."""
+    from src.datasets.adapters.user_upload import UploadError, unregister
+
+    # Pulling the file out from under a queued or running job would fail it
+    # half way, with an error that says nothing about why.
+    busy = [r.run_id for r in store.unfinished() if r.dataset_id == dataset_id]
+    if busy:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{dataset_id!r} is being analysed ({', '.join(busy)}). Remove it once that finishes.",
+        )
+    try:
+        unregister(cfg, dataset_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"No uploaded dataset {dataset_id!r}.") from None
+    except UploadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/upload", response_model=DatasetCard, status_code=status.HTTP_201_CREATED)

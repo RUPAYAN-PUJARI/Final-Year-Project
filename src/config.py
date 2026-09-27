@@ -93,9 +93,15 @@ class InstrumentConfig(BaseModel):
 
 
 class InjectionConfig(BaseModel):
-    ring_share: float = 0.5
-    shill_share: float = 0.25
-    hired_share: float = 0.25
+    ring_share: float = 0.4
+    shill_share: float = 0.2
+    hired_share: float = 0.2
+    #: Reviews assembled from a small bank of stock sentences (see injection).
+    template_share: float = 0.2
+    #: Distinct sentences one template campaign writes from.
+    template_bank: tuple[int, int] = (8, 24)
+    #: Reviews one template campaign posts.
+    template_size: tuple[int, int] = (15, 60)
     ring_size: tuple[int, int] = (5, 20)
     ring_reviews_per_member: tuple[int, int] = (2, 5)
     ring_targets: tuple[int, int] = (3, 5)
@@ -141,9 +147,9 @@ class ModelConfig(BaseModel):
 
 class FeatureRuntimeConfig(BaseModel):
     use_perplexity: bool = True
-    perplexity_batch_size: int = 16
+    perplexity_batch_size: int = 8
     perplexity_max_tokens: int = 128
-    embedding_batch_size: int = 256
+    embedding_batch_size: int = 32
 
 
 class LGBMConfig(BaseModel):

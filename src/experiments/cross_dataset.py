@@ -52,11 +52,26 @@ def _audit(cfg: Config, store: RunStore, instrument: Instrument, dataset_id: str
     return store.get(record.run_id)
 
 
+def audit_targets(registry, datasets: list[str] | None = None) -> list:
+    """The corpora to audit: the shipped catalogue, plus any upload named.
+
+    Uploads sit in the picker beside the shipped datasets, and this table is
+    the thesis's headline. Taking the whole picker would let a scratch upload
+    or a scraped storefront into it unannounced, so an upload joins only when
+    it is asked for by id.
+    """
+    picker = registry.picker()
+    if datasets is None:
+        return [e for e in picker if e.source != "upload"]
+    wanted = set(datasets)
+    return [e for e in picker if e.id in wanted]
+
+
 def run(cfg: Config, *, sample_size: int | None = 10_000, datasets: list[str] | None = None) -> dict:
     """Audit every picker dataset twice and write the table and figure."""
     instrument = Instrument.load(cfg)
     store = RunStore.for_config(cfg)
-    entries = [e for e in registry_for(cfg).picker() if datasets is None or e.id in datasets]
+    entries = audit_targets(registry_for(cfg), datasets)
     if not entries:
         raise ValueError("no datasets in the picker to audit")
 

@@ -36,7 +36,8 @@ def make_plan(fields=FULL, runtime=RUNTIME, **kwargs) -> fp.FeaturePlan:
 class TestRequirementTable:
     def test_every_feature_has_exactly_one_entry(self) -> None:
         table = fp.requirement_table()
-        assert len(table) == 37
+        # 37 until the two sentence-reuse features joined the relational family.
+        assert len(table) == 39
         for feature, (family, tokens) in table.items():
             assert family in FAMILIES
             assert tokens <= fp.KNOWN_TOKENS, f"{feature} requires unknown tokens {tokens - fp.KNOWN_TOKENS}"
@@ -50,7 +51,7 @@ class TestRequirementTable:
 class TestFullCapability:
     def test_everything_is_active(self) -> None:
         plan = make_plan()
-        assert len(plan.active) == 37
+        assert len(plan.active) == 39
         assert plan.skipped == {}
         assert {f.status for f in plan.families.values()} == {"active"}
 
@@ -185,3 +186,14 @@ class TestAssembly:
         assert list(features.columns) == list(plan.active)
         assert set(report["skipped"]) == set(plan.skipped)
         assert np.isfinite(features.to_numpy()).all()
+
+
+class TestPlanRecordsItsTotal:
+    def test_a_plan_says_how_many_features_existed(self) -> None:
+        """So a run taken today still reads correctly after the set grows again."""
+        assert make_plan().as_dict()["total"] == len(fp.requirement_table())
+
+    def test_text_only_corpora_gain_the_sentence_features(self) -> None:
+        """They lack the graph, but reuse needs only the text."""
+        plan = make_plan(fields={"body", "rating", "product_id"})
+        assert {"rel_sentence_reuse", "rel_sentence_spread"} <= set(plan.active)

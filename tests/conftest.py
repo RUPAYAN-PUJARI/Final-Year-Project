@@ -8,6 +8,8 @@ suite runs in seconds and never touches a real dataset. Regenerate it with::
 
 from __future__ import annotations
 
+import sys
+
 from pathlib import Path
 
 import pandas as pd
@@ -122,3 +124,29 @@ def tmp_cfg(tmp_path: Path, cfg: Config) -> Config:
     resolved = clone.api.resolved_db_url(clone.paths.runs)
     assert str(tmp_path.as_posix()) in resolved, f"test config would write to {resolved}"
     return clone
+
+
+@pytest.fixture(autouse=True)
+def _the_app_never_touches_the_real_run_store(request, monkeypatch):
+    """Give every test that starts the app a private run manager on tmp paths.
+
+    The app's startup resumes any run left unfinished, through a manager bound
+    to the *real* config. A test that opened a `TestClient` without replacing
+    that manager therefore resumed the user's own queued analysis inside the
+    test process, on real data, and a later test then failed scheduling onto
+    the manager the first had shut down. It went unnoticed in CI only because
+    a fresh checkout has no queued runs.
+    """
+    if "src.api.main" not in sys.modules:
+        yield
+        return
+    from src.runs.executor import RunManager
+    from src.runs.store import RunStore
+
+    cfg = request.getfixturevalue("tmp_cfg")
+    manager = RunManager(cfg, RunStore.for_config(cfg))
+    monkeypatch.setattr("src.api.main.get_manager", lambda: manager)
+    for module in ("datasets", "runs", "system"):
+        monkeypatch.setattr(f"src.api.routes.{module}.get_manager", lambda: manager, raising=False)
+    yield
+    manager.shutdown(wait=5)

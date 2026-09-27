@@ -70,33 +70,38 @@ def certainty_bounds(raw: np.ndarray, y: np.ndarray) -> tuple[float, float]:
 
     Isotonic regression reports the observed frequency of each bucket, so a
     terminal bucket that happens to be pure lands on exactly 0 or 1 and the
-    interface shows absolute certainty. No finite sample supports that: k
-    positives out of k justify at most k/(k+1) (Laplace's rule of succession).
-    The bound is derived from the size of the terminal buckets, so more
-    evidence still earns a firmer claim — it just never earns certainty.
+    interface shows absolute certainty. No finite sample supports that.
+
+    Each isotonic bucket is smoothed with Laplace's rule of succession — s
+    positives in n reviews become (s + 1) / (n + 2) — and the smoothed
+    buckets are re-pooled, weighted by size, so the result stays monotone. The
+    bounds are its two ends. A large pure bucket of k reviews therefore earns
+    (k + 1) / (k + 2): more evidence, a firmer claim, never certainty.
+
+    It used to stop at the first positive from each end instead. One
+    well-camouflaged shill ranked 49th from the bottom of 11,000 calibration
+    reviews then cut the evidence from about 1,250 reviews to 49, lifted the
+    floor from 0.0008 to 0.02, and the clamp raised every genuine review to it
+    against an observed rate of 0.005. Pooling weighs the whole low region, so a
+    small pure bucket merges with its well-evidenced neighbour instead of
+    setting the floor alone.
     """
     raw = np.asarray(raw, dtype="float64")
-    y = np.asarray(y, dtype="int64")
+    y = np.asarray(y, dtype="float64")
     if raw.size == 0:
         return 0.0, 1.0
-    order = np.argsort(raw)
-    y_sorted = y[order]
 
-    def run_length(values: np.ndarray, want: int) -> int:
-        """How many consecutive reviews at this end share one label."""
-        k = 0
-        for value in values:
-            if value != want:
-                break
-            k += 1
-        return k
-
-    top = run_length(y_sorted[::-1], 1)
-    bottom = run_length(y_sorted, 0)
-    hi = top / (top + 1) if top else 1.0
-    lo = 1 / (bottom + 1) if bottom else 0.0
-    # Never invert, and never widen beyond the unit interval.
-    return float(min(lo, hi)), float(max(lo, hi))
+    fitted = IsotonicRegression(out_of_bounds="clip").fit(raw, y).predict(raw)
+    _, bucket = np.unique(fitted, return_inverse=True)
+    size = np.bincount(bucket).astype("float64")
+    positives = np.bincount(bucket, weights=y)
+    smoothed = (positives + 1.0) / (size + 2.0)
+    # Smoothing pulls a small pure bucket harder than a large mixed one, which
+    # can reverse their order; pooling restores it without discarding either.
+    order = np.arange(len(size), dtype="float64")
+    pooled = IsotonicRegression().fit(order, smoothed, sample_weight=size).predict(order)
+    lo, hi = float(pooled[0]), float(pooled[-1])
+    return min(lo, hi), max(lo, hi)
 
 
 def _assert_two_inputs(z: np.ndarray) -> None:
@@ -314,6 +319,40 @@ def plot_weight_distribution(path: Path, w: np.ndarray, y: np.ndarray) -> Path:
         return save(fig, path)
 
 
+#: Stable reporting order; anything unrecognised follows, genuine comes last.
+CAMPAIGN_ORDER = ("ring", "shill", "hired", "template")
+#: The weight below which a review counts as down-weighted.
+CAUGHT_BELOW = 0.5
+
+
+def campaign_breakdown(campaign: pd.Series, w: np.ndarray) -> list[dict]:
+    """How each campaign kind fared on the test split, and how genuine reviews did.
+
+    For a campaign kind, `caught` is the share weighted below 0.5. For genuine
+    reviews the same measure is a false-positive rate, so it is named that
+    instead: one number with two meanings in one table invites misreading.
+    """
+    labels = pd.Series(campaign, dtype="string").reset_index(drop=True)
+    w = np.asarray(w, dtype="float64")
+    present = [k for k in labels.dropna().unique()]
+    ordered = [k for k in CAMPAIGN_ORDER if k in present] + sorted(k for k in present if k not in CAMPAIGN_ORDER)
+
+    rows = []
+    for kind in ordered:
+        mask = (labels == kind).fillna(False).to_numpy()
+        rows.append({
+            "campaign": str(kind), "n": int(mask.sum()),
+            "caught": float((w[mask] < CAUGHT_BELOW).mean()), "mean_w": float(w[mask].mean()),
+        })
+    genuine = labels.isna().to_numpy()
+    if genuine.any():
+        rows.append({
+            "campaign": "genuine", "n": int(genuine.sum()),
+            "false_positive": float((w[genuine] < CAUGHT_BELOW).mean()), "mean_w": float(w[genuine].mean()),
+        })
+    return rows
+
+
 def render_report(metrics: dict, *, title: str, plan_label: str) -> str:
     branches = metrics["branches"]
     lines = [
@@ -361,6 +400,23 @@ def render_report(metrics: dict, *, title: str, plan_label: str) -> str:
             "detection rate.",
             "",
         ]
+    if metrics.get("by_campaign"):
+        lines += [
+            "## Detection by campaign kind",
+            "",
+            f"Share of each kind weighted below {CAUGHT_BELOW} on the test split. For genuine "
+            "reviews that share is the false-positive rate. Aggregate PR-AUC cannot show which "
+            "manipulation is caught; this can, and it would show a gain on one kind masking a "
+            "loss on another.",
+            "",
+            "| Kind | Reviews | Weighted below 0.5 | Mean weight |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        for row in metrics["by_campaign"]:
+            share = row.get("caught", row.get("false_positive"))
+            label = "genuine (false positives)" if row["campaign"] == "genuine" else row["campaign"]
+            lines.append(f"| {label} | {row['n']:,} | {share:.1%} | {row['mean_w']:.3f} |")
+        lines.append("")
     lines += [
         "## Fusion",
         "",

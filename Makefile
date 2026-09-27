@@ -10,7 +10,7 @@ NPM    ?= npm
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-full doctor datasets check instrument audit \
         contamination ablation cross-dataset annotate reports reproduce \
-        serve frontend frontend-build test test-live cov lint clean clean-data
+        serve frontend frontend-build test test-live ci-check cov lint clean clean-data
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -83,6 +83,9 @@ test: ## Run the offline test suite
 
 test-live: ## Run only the tests that hit the network
 	$(PYTHON) -m pytest -q -m live
+
+ci-check: ## Run CI's checks on a clean copy with core deps only (do this before pushing)
+	$(PYTHON) -m scripts.ci_check
 
 cov: ## Coverage on src/features and src/aggregation (§2 requires >= 70%)
 	$(PYTHON) -m pytest --cov=src/features --cov=src/aggregation --cov-report=term-missing --cov-report=html

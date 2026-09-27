@@ -16,6 +16,10 @@ models/*
 # small, so they ARE tracked. Only the scratch cache is ignored.
 reports/.cache/
 
+# Project paperwork kept local: synopsis and presentation deck
+synopsis-grp10.pdf
+TrustLens_Final_Presentation.pptx
+
 # Python
 __pycache__/
 *.py[cod]

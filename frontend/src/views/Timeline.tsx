@@ -71,6 +71,11 @@ export function Timeline({ timeline }: { timeline: TimelinePayload | Unavailable
                 burstLabels.has(point.label) ? (
                   <ReferenceArea
                     key={`burst-${index}`}
+                    // The axes are named, so a reference shape must name one:
+                    // left to default it looks for axis "0", which does not
+                    // exist, and the whole view crashed on any corpus with a
+                    // burst or a change point.
+                    yAxisId="volume"
                     x1={point.label}
                     x2={point.label}
                     fill="var(--color-signal)"
@@ -81,7 +86,7 @@ export function Timeline({ timeline }: { timeline: TimelinePayload | Unavailable
               )}
 
               {timeline.change_points.map((cp) => (
-                <ReferenceLine key={cp} x={dayLabel(cp)} stroke="var(--color-ink)" strokeDasharray="3 3" strokeWidth={1} />
+                <ReferenceLine key={cp} yAxisId="volume" x={dayLabel(cp)} stroke="var(--color-ink)" strokeDasharray="3 3" strokeWidth={1} />
               ))}
 
               <XAxis

@@ -24,11 +24,14 @@ raises instead of quietly falling back.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 
+from src import cancellation
 from src.compat import HAS_SENTENCE_TRANSFORMERS
 from src.config import Config
 from src.features.base import content_hash
@@ -42,10 +45,26 @@ def _normalise(matrix: np.ndarray) -> np.ndarray:
     return matrix / np.maximum(norms, 1e-12)
 
 
-def _embed_sentence_transformers(cfg: Config, texts: list[str], model_id: str) -> np.ndarray:
+#: Reviews embedded between saves. Each chunk is written to the cache and
+#: reported, so a large run shows progress and an interrupted one resumes from
+#: the last chunk rather than from nothing. About half a minute each on a CPU.
+CHUNK = 2_000
+#: Reviews embedded between stop checks, within a chunk: a stop or cancel
+#: takes effect in seconds rather than after the rest of a chunk. What was
+#: finished before the stop is still saved.
+STEP = 256
+
+
+@lru_cache(maxsize=2)
+def _model(model_id: str):
+    """Loaded once per process: embedding in chunks must not reload it per chunk."""
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(model_id)
+    return SentenceTransformer(model_id)
+
+
+def _embed_sentence_transformers(cfg: Config, texts: list[str], model_id: str) -> np.ndarray:
+    model = _model(model_id)
     vectors = model.encode(
         texts,
         batch_size=cfg.features.embedding_batch_size,
@@ -98,8 +117,15 @@ def compute(
     *,
     cache_path: Path | None = None,
     backend: str | None = None,
+    progress: Callable[[float, str], None] | None = None,
 ) -> tuple[np.ndarray, pd.Index]:
-    """Return (embeddings, review_id index) aligned to `df`'s row order."""
+    """Return (embeddings, review_id index) aligned to `df`'s row order.
+
+    Uncached texts are embedded in chunks of :data:`CHUNK`. Before each one,
+    progress is reported and the run is given the chance to stop; after each
+    one, the cache is saved. A 50,000-review run used to embed in one silent
+    call of nearly half an hour that saved nothing until it ended.
+    """
     backend = backend or default_backend(cfg)
     ids = pd.Index(df["review_id"].to_numpy(), name="review_id")
     texts = _texts(df)
@@ -118,14 +144,35 @@ def compute(
     todo = pd.Index(keys).unique().difference(known)
     if len(todo):
         first_text = dict(zip(keys, texts))
+        pending = [first_text[k] for k in todo]
+        total = len(todo)
         with timed(log, f"embeddings [{backend}]") as meta:
-            fresh = _embed_sentence_transformers(cfg, [first_text[k] for k in todo], backend)
-            meta["n"] = len(todo)
-            meta["cached"] = len(keys) - len(todo)
-        cached_keys = np.concatenate([cached_keys, todo.to_numpy()])
-        cached = fresh if cached is None else np.vstack([cached, fresh])
-        if cache_path is not None:
-            _save_cache(cache_path, cached_keys, cached)
+            meta["n"] = total
+            meta["cached"] = len(keys) - total
+            for start in range(0, total, CHUNK):
+                if progress:
+                    progress(start / total, f"embedding review text ({start:,} of {total:,})")
+                # After reporting: the report itself may be what asks us to stop.
+                cancellation.check()
+                end = min(start + CHUNK, total)
+                pieces: list[np.ndarray] = []
+                try:
+                    for step in range(start, end, STEP):
+                        if progress and step > start:
+                            progress(step / total, f"embedding review text ({step:,} of {total:,})")
+                        cancellation.check()
+                        pieces.append(_embed_sentence_transformers(cfg, pending[step : min(step + STEP, end)], backend))
+                finally:
+                    # Save whatever finished, stopped or not.
+                    if pieces:
+                        fresh = np.vstack(pieces)
+                        done = start + len(fresh)
+                        cached_keys = np.concatenate([cached_keys, todo[start:done].to_numpy()])
+                        cached = fresh if cached is None else np.vstack([cached, fresh])
+                        if cache_path is not None:
+                            _save_cache(cache_path, cached_keys, cached)
+        if progress:
+            progress(1.0, f"embedding review text ({total:,} of {total:,})")
     else:
         log.info("embeddings: cache hit for all %d reviews", len(keys))
 
