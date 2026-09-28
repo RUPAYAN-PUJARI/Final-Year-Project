@@ -6,11 +6,11 @@
 
 | Family | Features | Wall time (s) | Reviews/s |
 | --- | ---: | ---: | ---: |
-| linguistic | 12 | 210.4 | 258 |
-| behavioural | 9 | 0.4 | 140,553 |
-| temporal | 6 | 13.0 | 4,179 |
-| relational | 9 | 13.4 | 4,068 |
-| **total** | **36** | **237.1** | |
+| linguistic | 12 | 219.0 | 248 |
+| behavioural | 9 | 0.5 | 112,934 |
+| temporal | 6 | 13.0 | 4,173 |
+| relational | 9 | 13.4 | 4,064 |
+| **total** | **36** | **245.9** | |
 
 Perplexity and embeddings are computed before the families run and are cached by text, so they are not in these timings.
 

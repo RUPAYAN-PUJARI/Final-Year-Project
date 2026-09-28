@@ -1,12 +1,12 @@
 {
-  "roc_auc": 0.9840995985225081,
-  "pr_auc": 0.9410105249487665,
-  "f1": 0.9019165727170236,
-  "precision": 0.9389671361502347,
-  "recall": 0.8676789587852495,
-  "ece": 0.003254427479728489,
-  "mce": 0.16915528276041558,
-  "brier": 0.012528689727226776,
+  "roc_auc": 0.9821700579511342,
+  "pr_auc": 0.9489332703273773,
+  "f1": 0.9200226885989791,
+  "precision": 0.9643281807372176,
+  "recall": 0.8796095444685467,
+  "ece": 0.0011542866250541077,
+  "mce": 0.07629975083067975,
+  "brier": 0.010360712642541079,
   "threshold": 0.5,
   "n": 11030,
   "positive_rate": 0.08359020852221215,
@@ -17,25 +17,25 @@
   "tabular_backend": "lightgbm",
   "text_backend": "linear",
   "fusion_coefficients": {
-    "p_tabular": 7.833558117155177,
-    "p_text": 4.682468152070697,
-    "intercept": -5.715186661242943
+    "p_tabular": 7.779026908221379,
+    "p_text": 4.634947787665843,
+    "intercept": -5.625235915279488
   },
   "weight_range": [
-    0.0019607843137254832,
-    0.9983559798253143,
-    0.916805711301694
+    0.0019379844961240345,
+    0.9981308002945901,
+    0.9165611643566071
   ],
   "branches": {
     "tabular_only": {
-      "roc_auc": 0.9898165968065499,
-      "pr_auc": 0.9496238499002251,
-      "f1": 0.8654848800834203,
-      "precision": 0.8333333333333334,
-      "recall": 0.9002169197396963,
-      "ece": 0.0158911623696116,
-      "mce": 0.4565177771543541,
-      "brier": 0.017898593740093678,
+      "roc_auc": 0.9917960860021957,
+      "pr_auc": 0.9591885140953268,
+      "f1": 0.9068736141906873,
+      "precision": 0.927437641723356,
+      "recall": 0.8872017353579176,
+      "ece": 0.0072228647692037405,
+      "mce": 0.29276769220243476,
+      "brier": 0.012158485409256535,
       "threshold": 0.5,
       "n": 11030,
       "positive_rate": 0.08359020852221215
@@ -54,14 +54,14 @@
       "positive_rate": 0.08359020852221215
     },
     "fused_uncalibrated": {
-      "roc_auc": 0.9848010252826951,
-      "pr_auc": 0.9488374746752246,
-      "f1": 0.8886498117267349,
-      "precision": 0.8815368196371398,
-      "recall": 0.89587852494577,
-      "ece": 0.007026511200315737,
-      "mce": 0.42221107930524554,
-      "brier": 0.014063728205199647,
+      "roc_auc": 0.9836164220346506,
+      "pr_auc": 0.9542888997142586,
+      "f1": 0.9183098591549296,
+      "precision": 0.9554513481828839,
+      "recall": 0.8839479392624728,
+      "ece": 0.003533304799168342,
+      "mce": 0.22214554781602913,
+      "brier": 0.010609366902071928,
       "threshold": 0.5,
       "n": 11030,
       "positive_rate": 0.08359020852221215
@@ -70,78 +70,78 @@
   "feature_importance": [
     {
       "feature": "rel_max_cosine",
-      "importance": 1242.0,
-      "share": 0.0828
-    },
-    {
-      "feature": "ling_rating_text_mismatch",
-      "importance": 1004.0,
-      "share": 0.06693333333333333
+      "importance": 1272.0,
+      "share": 0.0848
     },
     {
       "feature": "ling_perplexity",
-      "importance": 892.0,
-      "share": 0.05946666666666667
+      "importance": 890.0,
+      "share": 0.059333333333333335
+    },
+    {
+      "feature": "ling_rating_text_mismatch",
+      "importance": 860.0,
+      "share": 0.05733333333333333
     },
     {
       "feature": "beh_days_after_first_review",
-      "importance": 786.0,
-      "share": 0.0524
+      "importance": 823.0,
+      "share": 0.05486666666666667
     },
     {
       "feature": "ling_readability",
-      "importance": 771.0,
-      "share": 0.0514
-    },
-    {
-      "feature": "rel_product_degree",
-      "importance": 763.0,
-      "share": 0.050866666666666664
-    },
-    {
-      "feature": "ling_avg_sentence_len",
-      "importance": 740.0,
-      "share": 0.04933333333333333
+      "importance": 772.0,
+      "share": 0.05146666666666667
     },
     {
       "feature": "tmp_arrival_zscore",
-      "importance": 721.0,
-      "share": 0.04806666666666667
+      "importance": 768.0,
+      "share": 0.0512
     },
     {
-      "feature": "ling_type_token_ratio",
-      "importance": 695.0,
-      "share": 0.04633333333333333
+      "feature": "rel_product_degree",
+      "importance": 762.0,
+      "share": 0.0508
     },
     {
-      "feature": "ling_specificity",
-      "importance": 679.0,
-      "share": 0.04526666666666666
-    },
-    {
-      "feature": "tmp_rating_entropy",
-      "importance": 666.0,
-      "share": 0.0444
+      "feature": "ling_avg_sentence_len",
+      "importance": 716.0,
+      "share": 0.047733333333333336
     },
     {
       "feature": "tmp_bimodality",
-      "importance": 648.0,
-      "share": 0.0432
+      "importance": 698.0,
+      "share": 0.046533333333333336
+    },
+    {
+      "feature": "ling_type_token_ratio",
+      "importance": 678.0,
+      "share": 0.0452
+    },
+    {
+      "feature": "tmp_rating_entropy",
+      "importance": 670.0,
+      "share": 0.04466666666666667
     },
     {
       "feature": "ling_length_tokens",
-      "importance": 632.0,
-      "share": 0.042133333333333335
+      "importance": 639.0,
+      "share": 0.0426
+    },
+    {
+      "feature": "ling_specificity",
+      "importance": 634.0,
+      "share": 0.04226666666666667
+    },
+    {
+      "feature": "beh_reviewer_avg_length",
+      "importance": 613.0,
+      "share": 0.04086666666666667
     },
     {
       "feature": "ling_first_person_ratio",
       "importance": 582.0,
       "share": 0.0388
-    },
-    {
-      "feature": "ling_burstiness",
-      "importance": 564.0,
-      "share": 0.0376
     }
   ],
   "by_campaign": [
@@ -149,31 +149,31 @@
       "campaign": "ring",
       "n": 413,
       "caught": 0.9927360774818402,
-      "mean_w": 0.03008624258414664
+      "mean_w": 0.017449072528631888
     },
     {
       "campaign": "shill",
       "n": 169,
       "caught": 0.5562130177514792,
-      "mean_w": 0.4194335245851371
+      "mean_w": 0.3900383070298617
     },
     {
       "campaign": "hired",
       "n": 190,
-      "caught": 0.7736842105263158,
-      "mean_w": 0.25753396204196
+      "caught": 0.8,
+      "mean_w": 0.2117698060690395
     },
     {
       "campaign": "template",
       "n": 150,
-      "caught": 0.9933333333333333,
-      "mean_w": 0.020682798544576178
+      "caught": 0.9866666666666667,
+      "mean_w": 0.015147470017057083
     },
     {
       "campaign": "genuine",
       "n": 10108,
-      "false_positive": 0.0051444400474871385,
-      "mean_w": 0.9870422674362768
+      "false_positive": 0.0025722200237435692,
+      "mean_w": 0.988725595405157
     }
   ]
 }

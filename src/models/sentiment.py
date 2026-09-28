@@ -125,7 +125,14 @@ class SentimentModel:
         if self.backend == "linear":
             if self._pipeline is None:
                 raise RuntimeError("SentimentModel is not fitted")
-            return self._pipeline.predict_proba(texts)
+            # A model fitted without one of the classes (a small cross-fitting
+            # fold, say) returns fewer columns; `polarity_from_proba` indexes by
+            # class, so place each column under its class and leave the absent
+            # one at zero rather than let `s` read the wrong column.
+            raw = self._pipeline.predict_proba(texts)
+            proba = np.zeros((len(texts), len(LABEL_NAMES)), dtype="float64")
+            proba[:, self._pipeline.classes_.astype(int)] = raw
+            return proba
         return self._predict_transformer(texts, batch_size)
 
     def _predict_transformer(self, texts: list[str], batch_size: int) -> np.ndarray:  # pragma: no cover
@@ -189,17 +196,57 @@ def fit(cfg: Config, train: pd.DataFrame, test: pd.DataFrame, backend: str | Non
     return model, metrics
 
 
-def score(model: "SentimentModel", frame: pd.DataFrame) -> pd.DataFrame:
-    """`s` and the class probabilities for every review in `frame`."""
-    with timed(log, "sentiment scoring") as meta:
-        proba = model.predict_proba(_texts(frame))
-        meta["n"] = len(frame)
+def _frame_of(review_ids: np.ndarray, proba: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "review_id": frame["review_id"].to_numpy(),
+            "review_id": review_ids,
             "p_negative": proba[:, NEGATIVE],
             "p_neutral": proba[:, NEUTRAL],
             "p_positive": proba[:, POSITIVE],
             "s": polarity_from_proba(proba),
         }
     )
+
+
+def score(model: "SentimentModel", frame: pd.DataFrame) -> pd.DataFrame:
+    """`s` and the class probabilities for every review in `frame`."""
+    with timed(log, "sentiment scoring") as meta:
+        proba = model.predict_proba(_texts(frame))
+        meta["n"] = len(frame)
+    return _frame_of(frame["review_id"].to_numpy(), proba)
+
+
+#: Folds for cross-fitting sentiment on the rows the sentiment model trains on.
+CROSS_FIT_FOLDS = 5
+
+
+def out_of_fold_scores(cfg: Config, rows: pd.DataFrame, *, folds: int = CROSS_FIT_FOLDS) -> pd.DataFrame:
+    """`s` for the sentiment model's own training rows, each from a model that never saw it.
+
+    Scoring a training review with the model fitted on it leaks: the model has
+    partly memorised its rating, so |rating − s| reads artificially low, and
+    ``ling_rating_text_mismatch`` then means something different in training
+    than in an audit. Folds are grouped by reviewer, because a reviewer's other
+    reviews share enough wording to carry the same memorisation across.
+
+    Returns one row per input row, in input order, shaped like :func:`score`.
+    """
+    from sklearn.model_selection import GroupKFold
+
+    groups = rows["reviewer_id"].astype("string").to_numpy()
+    k = min(folds, len(pd.unique(groups)))
+    if k < 2:
+        raise ValueError(
+            "cross-fitting sentiment needs at least two distinct reviewers; scoring the training "
+            "rows in-sample instead is exactly the leak this avoids"
+        )
+    texts = np.asarray(_texts(rows), dtype=object)
+    labels = weak_labels(rows["rating"])
+    proba = np.full((len(rows), len(LABEL_NAMES)), np.nan)
+    with timed(log, f"sentiment cross-fit [{k} folds]") as meta:
+        for fit_idx, held_idx in GroupKFold(n_splits=k).split(texts, labels, groups):
+            model = SentimentModel(backend=cfg.models.sentiment_backend, base_model=cfg.models.sentiment_base)
+            model.fit(texts[fit_idx].tolist(), labels[fit_idx], seed=cfg.seed)
+            proba[held_idx] = model.predict_proba(texts[held_idx].tolist())
+        meta["n"] = len(rows)
+    return _frame_of(rows["review_id"].to_numpy(), proba)

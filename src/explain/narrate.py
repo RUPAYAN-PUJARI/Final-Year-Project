@@ -92,6 +92,11 @@ AGAINST: dict[str, Renderer] = {
     "rel_reviewer_degree": lambda v: (
         f"Reviewer has reviewed {v:.0f} distinct products" if v >= 15 else None
     ),
+    "rel_sentence_reuse": lambda v: (
+        f"{v:.0%} of its sentences also appear in other reviews" if v >= 0.25 else None
+    ),
+    # How widely those sentences recur; the reuse share above already says it plainly.
+    "rel_sentence_spread": lambda v: None,
     # A property of the product, not of this review — no honest sentence to make.
     "rel_product_degree": lambda v: None,
     # -- temporal ---------------------------------------------------------
@@ -184,7 +189,65 @@ FOR: dict[str, Renderer] = {
     "tmp_reviewer_min_iat": lambda v: (
         "Reviewer's posts are well spaced over time" if v > 20000 else None
     ),
+    # Without these, a trusted review had almost nothing to say for itself and
+    # its explanation fell back on the few weak signals pointing the other way.
+    "beh_is_singleton": lambda v: "Account has reviewed other products too" if v < 0.5 else None,
+    "beh_reviewer_max_per_day": lambda v: (
+        "Reviewer never posted more than one review in a day" if v <= 1 else None
+    ),
+    "beh_reviewer_five_star_ratio": lambda v: (
+        "Reviewer uses more of the rating scale than five stars" if v <= 0.6 else None
+    ),
+    "beh_days_after_first_review": lambda v: (
+        f"Posted {v:.0f} days after the product's first review" if v >= 30 else None
+    ),
+    "rel_sentence_reuse": lambda v: (
+        "None of its sentences appear in other reviews" if v <= 1e-9 else None
+    ),
+    "rel_reviewer_jaccard_max": lambda v: (
+        "No other account shares this reviewer's choice of products" if v < 0.3 else None
+    ),
+    "rel_clustering_coef": lambda v: (
+        "Reviewer is not part of a tightly linked group of accounts" if v < 0.1 else None
+    ),
+    "tmp_arrival_zscore": lambda v: (
+        "Arrived at a normal pace of reviews for this product" if v <= 2 else None
+    ),
+    "tmp_bimodality": lambda v: (
+        "Product's ratings form one natural spread rather than two clusters" if v <= 0.555 else None
+    ),
+    "ling_perplexity": lambda v: (
+        "Wording is as varied as ordinary human writing" if v >= 3.8 else None
+    ),
+    "ling_rating_text_mismatch": lambda v: (
+        "Star rating matches the tone of the text" if v <= 0.3 else None
+    ),
+    "ling_type_token_ratio": lambda v: (
+        "Vocabulary is varied rather than repetitive" if v >= 0.7 else None
+    ),
+    "ling_length_tokens": lambda v: f"A full review of {v:.0f} words" if v >= 40 else None,
+    "ling_superlative_density": lambda v: (
+        "Uses almost no superlatives" if v <= 0.005 else None
+    ),
 }
+
+#: The panel draws this many contributions; a reason must be one of them, or
+#: the reader is told about a push they cannot see.
+CHART_WINDOW = 8
+#: A push smaller than this share of the largest one explains nothing about the weight.
+NEGLIGIBLE_SHARE = 0.10
+#: Weight bands, as the reviews table labels them (credible from 0.75, doubted below 0.5).
+TRUSTED_WEIGHT = 0.75
+DOUBTED_WEIGHT = 0.5
+
+
+def verdict(weight: float | None) -> str | None:
+    """'trusted', 'mixed' or 'doubted' — or None when no weight is given."""
+    if weight is None:
+        return None
+    if weight >= TRUSTED_WEIGHT:
+        return "trusted"
+    return "doubted" if weight < DOUBTED_WEIGHT else "mixed"
 
 
 @dataclass
@@ -209,22 +272,36 @@ def narrate(
     features: dict[str, float],
     shap_values: dict[str, float],
     *,
+    weight: float | None = None,
     top_k: int = 3,
     include_supporting: bool = True,
 ) -> list[Reason]:
-    """Turn the largest SHAP contributions into observations, strongest first.
+    """Turn the largest SHAP contributions into observations that explain the weight.
+
+    Only the contributions the panel draws are eligible, and only those large
+    enough to matter. What leads depends on the verdict: a trusted review is
+    explained by what supports it, with at most one outweighed counter-signal;
+    a doubted one by what reduced it, with one supporting signal for balance;
+    a middling one by both. Without a weight, reasons against lead.
 
     A contribution is skipped when its template declines to render — a feature
     can carry weight for the model while its value does not support any honest
     statement to a reader, and inventing one would be worse than saying nothing.
     """
-    ordered = sorted(shap_values.items(), key=lambda kv: abs(kv[1]), reverse=True)
+    ordered = sorted(
+        ((f, v) for f, v in shap_values.items() if f in features),
+        key=lambda kv: abs(kv[1]),
+        reverse=True,
+    )[:CHART_WINDOW]
+    if not ordered:
+        return []
+    floor = NEGLIGIBLE_SHARE * abs(ordered[0][1])
 
     against: list[Reason] = []
     supporting: list[Reason] = []
 
     for feature, shap_value in ordered:
-        if feature not in features:
+        if shap_value == 0 or abs(shap_value) < floor:
             continue
         value = float(features[feature])
         pushes_against = shap_value > 0
@@ -245,24 +322,66 @@ def narrate(
         )
         (against if pushes_against else supporting).append(reason)
 
-        if len(against) >= top_k and not include_supporting:
-            break
-
+    band = verdict(weight)
+    if band == "trusted":
+        return supporting[:top_k] + against[:1]
+    if band == "mixed":
+        half = max(1, (top_k + 1) // 2)
+        return against[:half] + supporting[:half]
     out = against[:top_k]
     if include_supporting and len(out) < top_k + 1:
         out += supporting[: max(1, top_k - len(out))]
     return out
 
 
+def _lower(text: str) -> str:
+    return text[0].lower() + text[1:]
+
+
 def summarise(reasons: list[Reason], weight: float) -> str:
-    """A single sentence for the top of a review card."""
+    """A single sentence for the top of a review card, consistent with its weight."""
     against = [r for r in reasons if r.direction == "reduces credibility"]
+    support = [r for r in reasons if r.direction == "supports credibility"]
+    band = verdict(weight)
+    nothing = (
+        f"Nothing in this review's account history, timing or wording stands out. "
+        f"It is weighted at {weight:.2f}."
+    )
+    combination = (
+        f"Weighted at {weight:.2f}: no single observation explains it; the weight comes from "
+        "the combination of signals in the chart."
+    )
+
+    if band == "trusted":
+        if support:
+            text = f"Weighted at {weight:.2f}: nothing points to manipulation — {_lower(support[0].text)}."
+            if against:
+                text += " Signals pointing the other way were outweighed."
+            return text
+        if against:
+            # The trust rests on contributions with no plain sentence (a product's
+            # own review count, say); only a counter-signal could be put in words.
+            return (
+                f"Weighted at {weight:.2f}: some signals pointed toward manipulation — for example, "
+                f"{_lower(against[0].text)} — but the evidence in the chart outweighed them."
+            )
+        return nothing
+
+    if band == "mixed":
+        if against and support:
+            return f"Weighted at {weight:.2f}: mixed evidence — {_lower(against[0].text)}, but {_lower(support[0].text)}."
+        if against:
+            return f"Weighted at {weight:.2f}: mixed evidence — {_lower(against[0].text)}."
+        if support:
+            return (
+                f"Weighted at {weight:.2f}: mixed evidence — {_lower(support[0].text)}, but other "
+                "signals in the chart pulled the weight down."
+            )
+        return combination
+
     if not against:
-        return (
-            f"Nothing in this review's account history, timing or wording stands out. "
-            f"It is weighted at {weight:.2f}."
-        )
-    lead = against[0].text[0].lower() + against[0].text[1:]
+        return combination if band == "doubted" else nothing
+    lead = _lower(against[0].text)
     if len(against) == 1:
         return f"Weighted at {weight:.2f}: {lead}."
     return f"Weighted at {weight:.2f}: {lead}, and {len(against) - 1} other signal{'s' if len(against) > 2 else ''}."

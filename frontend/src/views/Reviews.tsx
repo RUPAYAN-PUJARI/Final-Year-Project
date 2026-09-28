@@ -259,6 +259,12 @@ function ExplanationPanel({ runId, reviewId, review }: { runId: string; reviewId
   if (error) return <ErrorState error={error} onRetry={reload} />
   if (!data) return null
 
+  // The reasons that explain the verdict read as the main text; the ones that
+  // pointed the other way stay visible but secondary. A trusted review is
+  // explained by what supports it, not by the weak signals it outweighed.
+  const trusted = data.weight >= 0.75
+  const explainsVerdict = (direction: string) => (direction === 'reduces credibility') !== trusted
+
   return (
     <div className="animate-fade-up grid grid-cols-1 lg:grid-cols-[1.1fr_1fr] gap-5">
       <div>
@@ -277,11 +283,7 @@ function ExplanationPanel({ runId, reviewId, review }: { runId: string; reviewId
                       : 'var(--color-muted)',
                 }}
               />
-              <span
-                className={
-                  reason.direction === 'reduces credibility' ? 'text-ink' : 'text-muted'
-                }
-              >
+              <span className={explainsVerdict(reason.direction) ? 'text-ink' : 'text-muted'}>
                 {reason.text}
               </span>
             </li>
@@ -300,7 +302,17 @@ function ExplanationPanel({ runId, reviewId, review }: { runId: string; reviewId
       </div>
 
       <div>
-        <div className="label mb-2">SHAP contributions toward manipulation</div>
+        <div className="label mb-1">SHAP contributions toward manipulation</div>
+        <p className="text-[10px] text-faint mb-2 flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <span aria-hidden className="inline-block w-2.5 h-[7px]" style={{ background: 'var(--color-signal)' }} />
+            pushes toward manipulation
+          </span>
+          <span className="flex items-center gap-1">
+            <span aria-hidden className="inline-block w-2.5 h-[7px]" style={{ background: 'var(--color-muted)' }} />
+            pushes toward credible
+          </span>
+        </p>
         <ShapBars contributions={data.contributions.slice(0, 8)} />
 
         <dl className="mt-3 pt-2.5 border-t border-rule-soft grid grid-cols-3 gap-2 text-[11px]">

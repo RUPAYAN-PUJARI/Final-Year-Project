@@ -1,38 +1,38 @@
 # Controlled contamination results
 
-12 host products from **Amazon Fine Food Reviews** that the instrument (`inst-20260927-b06f7b4f`) never trained on, 1,789 real reviews between them; 5 seeds per rate; both polarities. Injected text is machine-generated (Salminen et al., CC BY 4.0) from a pool the text branch never saw. Values are means over seeds and hosts; ± is the standard deviation. Nothing is refitted on a contaminated corpus.
+12 host products from **Amazon Fine Food Reviews** that the instrument (`inst-20260928-be29890a`) never trained on, 1,789 real reviews between them; 5 seeds per rate; both polarities. Injected text is machine-generated (Salminen et al., CC BY 4.0) from a pool the text branch never saw. Values are means over seeds and hosts; ± is the standard deviation. Nothing is refitted on a contaminated corpus.
 
 ## Positive injection (promotional inflation)
 
 | True rate | Δ | S_naive | S_trust | E | w̄ injected | w̄ real |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0027** ± 0.0038 | +0.4859 | +0.4886 | 0.0136 ± 0.0045 | — | 0.986 |
-| 5% | **+0.0136** ± 0.0143 | +0.5032 | +0.4896 | 0.0625 ± 0.0054 | 0.039 | 0.986 |
-| 10% | **+0.0299** ± 0.0247 | +0.5202 | +0.4903 | 0.1079 ± 0.0062 | 0.049 | 0.986 |
-| 20% | **+0.0590** ± 0.0440 | +0.5522 | +0.4932 | 0.2020 ± 0.0103 | 0.050 | 0.985 |
+| 0% | **-0.0001** ± 0.0027 | +0.4859 | +0.4860 | 0.0118 ± 0.0039 | — | 0.988 |
+| 5% | **+0.0168** ± 0.0125 | +0.5032 | +0.4864 | 0.0609 ± 0.0052 | 0.035 | 0.988 |
+| 10% | **+0.0332** ± 0.0225 | +0.5202 | +0.4870 | 0.1073 ± 0.0049 | 0.039 | 0.988 |
+| 20% | **+0.0635** ± 0.0426 | +0.5522 | +0.4886 | 0.2026 ± 0.0089 | 0.039 | 0.987 |
 
 - Monotonic in the expected direction: **True**
-- Correlation between rate and Δ: **r = +0.9995**
-- Δ at 0%: -0.0027: the hosts' own baseline, false alarms plus any real manipulation they already carried
-- Recovery error, MAE(E − E₀, rate): 0.0046
+- Correlation between rate and Δ: **r = +0.9996**
+- Δ at 0%: -0.0001: the hosts' own baseline, false alarms plus any real manipulation they already carried
+- Recovery error, MAE(E − E₀, rate): 0.0037
 
 ## Negative injection (review bombing)
 
 | True rate | Δ | S_naive | S_trust | E | w̄ injected | w̄ real |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0% | **-0.0027** ± 0.0038 | +0.4859 | +0.4886 | 0.0136 ± 0.0045 | — | 0.986 |
-| 5% | **-0.0212** ± 0.0180 | +0.4663 | +0.4875 | 0.0629 ± 0.0056 | 0.024 | 0.986 |
-| 10% | **-0.0389** ± 0.0285 | +0.4467 | +0.4857 | 0.1101 ± 0.0052 | 0.024 | 0.986 |
-| 20% | **-0.0804** ± 0.0502 | +0.4050 | +0.4855 | 0.2080 ± 0.0061 | 0.016 | 0.986 |
+| 0% | **-0.0001** ± 0.0027 | +0.4859 | +0.4860 | 0.0118 ± 0.0039 | — | 0.988 |
+| 5% | **-0.0191** ± 0.0172 | +0.4663 | +0.4854 | 0.0614 ± 0.0051 | 0.027 | 0.988 |
+| 10% | **-0.0369** ± 0.0284 | +0.4467 | +0.4837 | 0.1077 ± 0.0046 | 0.033 | 0.988 |
+| 20% | **-0.0787** ± 0.0484 | +0.4050 | +0.4838 | 0.2063 ± 0.0065 | 0.019 | 0.987 |
 
 - Monotonic in the expected direction: **True**
-- Correlation between rate and Δ: **r = -0.9993**
-- Δ at 0%: -0.0027: the hosts' own baseline, false alarms plus any real manipulation they already carried
+- Correlation between rate and Δ: **r = -0.9994**
+- Δ at 0%: -0.0001: the hosts' own baseline, false alarms plus any real manipulation they already carried
 - Recovery error, MAE(E − E₀, rate): 0.0025
 
 ## Verdict
 
-**GATE PASSED: negative: monotonic=True, r=-0.9993, Δ span -0.0777; positive: monotonic=True, r=+0.9995, Δ span +0.0617**
+**GATE PASSED: negative: monotonic=True, r=-0.9994, Δ span -0.0787; positive: monotonic=True, r=+0.9996, Δ span +0.0636**
 
 ## Reading it
 

@@ -69,8 +69,8 @@ class ShapService:
         for i, (_, row) in enumerate(features.iterrows()):
             feature_values = {name: float(row[name]) for name in self.feature_names}
             shap_map = {name: float(values[i, j]) for j, name in enumerate(self.feature_names)}
-            reasons: list[Reason] = narrate(feature_values, shap_map, top_k=top_k)
             weight = float(scored["w"].iloc[i])
+            reasons: list[Reason] = narrate(feature_values, shap_map, weight=weight, top_k=top_k)
             contributions = sorted(
                 (
                     {"feature": name, "value": feature_values[name], "shap_value": shap_map[name]}

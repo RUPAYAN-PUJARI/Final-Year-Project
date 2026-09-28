@@ -1,6 +1,6 @@
 # Instrument card
 
-Instrument **`inst-20260927-b06f7b4f`**, trained 2026-09-27T06:55:42+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
+Instrument **`inst-20260928-be29890a`**, trained 2026-09-28T16:09:33+00:00, seed 42. Every audit records this id; Δ from two different instruments is not comparable.
 
 ## Reference corpus
 
@@ -20,6 +20,7 @@ Instrument **`inst-20260927-b06f7b4f`**, trained 2026-09-27T06:55:42+00:00, seed
 ## Sentiment
 
 - Backend `linear`, trained on 29,964 real reviews; macro-F1 0.6871 on 10,108 held-out reviews. The trained model beats every baseline by +0.0643 macro-F1.
+- Its own 29,964 training reviews are scored out of fold (5 reviewer-grouped folds), so rating-text mismatch means the same in training as in an audit: stars and text disagree on 4.86% of them, against 0.35% when scored in-sample.
 
 ## Features
 

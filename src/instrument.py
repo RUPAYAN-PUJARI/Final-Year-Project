@@ -271,7 +271,26 @@ def build(cfg: Config, *, progress: Progress | None = None) -> Instrument:
     )
     comparison = baselines.run_comparison(cfg, sent_model, get_split(organic, "test"))
     s = sentiment.score(sent_model, corpus)
+    # The genuine training rows are the sentiment model's own training data, so
+    # the final model half-remembers their ratings: scored in-sample, 0.35% of
+    # them disagreed with their stars against ~5% of unseen reviews, and the
+    # credibility model learned rating-text mismatch as near-proof of
+    # manipulation. Cross-fitted scores make the feature mean in training what
+    # it means in an audit. Every other row is unseen by the final model.
+    train_rows = get_split(organic, "train")
+    oof = sentiment.out_of_fold_scores(cfg, train_rows)
+    s = s.set_index("review_id")
+    in_sample = s.loc[oof["review_id"], "s"].to_numpy()
+    s.loc[oof["review_id"], oof.columns[1:]] = oof.set_index("review_id")[oof.columns[1:]]
+    s = s.reset_index()
     corpus["s"] = s["s"].to_numpy()
+    stars = train_rows["rating"].to_numpy()
+    sent_metrics["cross_fitted"] = {
+        "folds": min(sentiment.CROSS_FIT_FOLDS, int(train_rows["reviewer_id"].nunique())),
+        "rows": int(len(train_rows)),
+        "star_disagreement_in_sample": _star_disagreement(stars, in_sample),
+        "star_disagreement_out_of_fold": _star_disagreement(stars, oof["s"].to_numpy()),
+    }
 
     _step(progress, 0.25, "computing features over the reference corpus")
     plan = plan_features(caps.fields(), runtime=runtime_tokens(cfg))
@@ -426,6 +445,14 @@ def _feature_report(meta: dict) -> str:
     return "\n".join(lines)
 
 
+def _star_disagreement(ratings: np.ndarray, s: np.ndarray) -> float:
+    """Share of reviews whose sentiment points against their stars (4-5 read negative, 1-2 positive)."""
+    ratings, s = np.asarray(ratings, dtype="float64"), np.asarray(s, dtype="float64")
+    if not len(s):
+        return 0.0
+    return float((((ratings >= 4) & (s < 0)) | ((ratings <= 2) & (s > 0))).mean())
+
+
 def _card(meta: dict) -> str:
     ref, text = meta["reference"], meta["text_corpus"]
     sent = meta["sentiment"]
@@ -463,6 +490,16 @@ def _card(meta: dict) -> str:
         "",
         f"- Backend `{sent['backend']}`, trained on {sent['n_train']:,} real reviews; macro-F1 "
         f"{sent['macro_f1']:.4f} on {sent['n_test']:,} held-out reviews. {meta['sentiment_comparison']['verdict']}",
+    ]
+    if "cross_fitted" in sent:
+        cf = sent["cross_fitted"]
+        lines.append(
+            f"- Its own {cf['rows']:,} training reviews are scored out of fold ({cf['folds']} reviewer-grouped "
+            f"folds), so rating-text mismatch means the same in training as in an audit: stars and text "
+            f"disagree on {cf['star_disagreement_out_of_fold']:.2%} of them, against "
+            f"{cf['star_disagreement_in_sample']:.2%} when scored in-sample."
+        )
+    lines += [
         "",
         "## Features",
         "",

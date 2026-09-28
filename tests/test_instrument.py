@@ -112,6 +112,33 @@ class TestBuild:
 
         assert set(injected["campaign"].dropna()) <= set(KINDS)
 
+    def test_training_rows_carry_out_of_fold_sentiment(self, built) -> None:
+        """The mismatch feature must mean the same thing in training as in an audit.
+
+        Genuine training reviews are the sentiment model's own training data, so
+        they are scored out of fold; every other row is scored by the final model,
+        which never saw it.
+        """
+        from src.data.splits import get_split
+        from src.models import sentiment
+
+        corpus = pd.read_parquet(artifacts.reference_corpus(built.cfg))
+        organic = corpus[~corpus["is_synthetic"]]
+        train = get_split(organic, "train").reset_index(drop=True)
+        expected = sentiment.out_of_fold_scores(built.cfg, train)
+        np.testing.assert_allclose(train["s"].to_numpy(), expected["s"].to_numpy())
+
+        rest = corpus[~corpus["review_id"].isin(train["review_id"])].reset_index(drop=True)
+        final = sentiment.score(built.sentiment_model(), rest)
+        np.testing.assert_allclose(rest["s"].to_numpy(), final["s"].to_numpy())
+
+        features = pd.read_parquet(artifacts.reference_features(built.cfg))
+        if "ling_rating_text_mismatch" in features.columns:
+            m = features.loc[corpus["review_id"], "ling_rating_text_mismatch"].to_numpy()
+            np.testing.assert_allclose(m, np.abs((corpus["rating"].to_numpy() - 3.0) / 2.0 - corpus["s"].to_numpy()))
+
+        assert built.meta["sentiment"]["cross_fitted"]["rows"] == len(train)
+
     def test_skipped_features_are_recorded_with_reasons(self, built) -> None:
         skipped = built.meta["plan"]["skipped"]
         # The fixture is Fine Food: day-resolution dates, no verified flag.
